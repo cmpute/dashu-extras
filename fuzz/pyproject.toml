@@ -1,0 +1,17 @@
+[build-system]
+requires = ["maturin>=1,<2"]
+build-backend = "maturin"
+
+[project]
+name = "dashu-fuzz"
+version = "0.0.0" # never published; dev-only fuzz oracle binding
+requires-python = ">=3.9"
+dependencies = [
+    "python-flint>=0.8.0",
+    "hypothesis>=6.0",
+    "pytest>=7.0",
+]
+
+[tool.maturin]
+features = ["pyo3/extension-module"]
+module-name = "dashu_fuzz"

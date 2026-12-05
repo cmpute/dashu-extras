@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["algebraic", "ball", "poly", "quadratic", "fuzz"]
+# `fuzz` (the dashu-fuzz PyO3 binding for the dev-only python oracle cross-checks) is opt-in: it
+# only builds via `maturin develop` from fuzz/, never as part of a bare `cargo build`/`cargo test`.
+default-members = ["algebraic", "ball", "poly", "quadratic"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+authors = ["Jacob Zhong <cmpute@gmail.com>"]
+repository = "https://github.com/cmpute/dashu-extras"
+homepage = "https://github.com/cmpute/dashu-extras"
+
+# Local development override: resolve the published `dashu-*` crates against the local checkout
+# at ../dashu. On publish (or when developing against crates.io) remove this section and let
+# `version = "0.5"` resolve from the registry.
+[patch.crates-io]
+dashu-base = { path = "../dashu/base" }
+dashu-int = { path = "../dashu/integer" }
+dashu-float = { path = "../dashu/float" }
+dashu-macros = { path = "../dashu/macros" }
+# The rational/complex patches: the extras crates' `dashu-ratio`/`dashu-cmplx` dependencies
+# resolve against this local checkout as plain one-liners.
+dashu-ratio = { path = "../dashu/rational" }
+dashu-cmplx = { path = "../dashu/complex" }

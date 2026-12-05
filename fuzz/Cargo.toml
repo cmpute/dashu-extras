@@ -1,0 +1,30 @@
+[package]
+name = "dashu-fuzz"
+version = "0.0.0"                   # signals "never published" — this crate is dev-only
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false                     # dev-only, never to crates.io
+
+[lib]
+name = "dashu_fuzz"                 # the Python module is `dashu_fuzz`
+crate-type = ["cdylib"]
+
+[dependencies]
+# The dashu-extras crate(s) under test. `dashu-poly`/`dashu-algebraic`/… are added here as sibling
+# path deps when those crates exist; the shared oracle harness in tests/ then covers them too.
+dashu-ball = { path = "../ball" }
+dashu-poly = { path = "../poly" }
+dashu-algebraic = { path = "../algebraic" }
+dashu-quadratic = { path = "../quadratic" }
+dashu-ratio = { version = "0.6", default-features = false, features = ["std"] }
+# The dashu-* base crates resolve to the local checkout via the workspace [patch.crates-io].
+dashu-base = { version = "0.6", default-features = false, features = ["std"] }
+dashu-int = { version = "0.6", default-features = false, features = ["std"] }
+dashu-float = { version = "0.6", default-features = false, features = ["std"] }
+dashu-macros = { version = "0.6" }
+
+[dependencies.pyo3]
+version = "0.29"
+features = ["extension-module", "multiple-pymethods"]

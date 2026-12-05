@@ -1,0 +1,35 @@
+# dashu-poly
+
+Dense univariate **polynomial arithmetic** for [dashu](https://github.com/cmpute/dashu) —
+the classic computer-algebra poly layer in Rust (arithmetic, GCD, factorization, root
+isolation), built on the published `dashu-int` / `dashu-ratio` / `dashu-base` crates.
+
+One generic type `Poly<C>` over an *algebraic tier hierarchy* of coefficient traits — integers
+(`IBig`), rationals (`RBig`), modular rings (ℤ/n), and later floats/complex (`FBig`/`CBig`): the
+tier bound states which algebra the coefficient operators implement, so pseudo-division and
+content are selected over ℤ, monic division over ℚ, `Result`-shaped division over ℤ/n, and
+validated numerics over floats — by trait bounds, not by copy-pasted per-type code.
+
+This crate lives in the standalone [`dashu-extras`](https://github.com/cmpute/dashu-extras)
+repository (separate from the core dashu workspace) and depends only on published `dashu-*`
+crates. It targets a recent toolchain (MSRV 1.85, edition 2024), a minimal third-party surface,
+and requires `std`.
+
+## Status
+
+The initial build-out (Stages 0–17) is **complete**: the coefficient-algebra
+trait tiers (`Ring` and friends, with impls for `IBig`/`RBig`/`Relaxed`, the signed primitives,
+both ℤ/n backends, and the `FBig`/`CBig` approximate tier), the `Poly` type with its
+normalization invariant, the full exact layer — arithmetic, pseudo-division, field division,
+GCD/resultant/discriminant, squarefree — factorization over prime fields (Cantor–Zassenhaus)
+and over ℤ (Hensel lifting + recombination), `PolyInCtx`/`ModPoly` over ℤ/n, Sturm sequences
+and real-root isolation with exact comparison, ball-arithmetic integration (validated
+evaluation and refinement — the engine the `dashu-algebraic` crate builds on), and the
+approximate tier with complex root finding. The plan's record lives in git history; the
+remaining performance backlog (HGCD, Karatsuba,
+van Hoeij recombination, …) is additive and listed in the repo-root
+[`PERF.md`](../PERF.md).
+
+## License
+
+Dual-licensed under MIT or Apache-2.0, at your option.

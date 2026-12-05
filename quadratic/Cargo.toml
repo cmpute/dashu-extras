@@ -1,0 +1,54 @@
+[package]
+name = "dashu-quadratic"
+version = "0.1.0"
+description = "Quadratic field arithmetic for dashu — real quadratic surds, Gaussian/Eisenstein integers, exact periodic continued fractions."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/dashu-quadratic"
+readme = "README.md"
+categories = ["mathematics"]
+keywords = ["quadratic", "surd", "continued-fraction", "gaussian", "eisenstein"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+default = []
+# `dashu-quadratic` depends on `std` (like its siblings, there is no no_std build —
+# AGENTS.md); the `std` features on the `dashu-*` deps are therefore always enabled.
+# Optional integrations, latest version only (no version matrix):
+#  - `poly` (workspace sibling): the dashu-poly coefficient tier for `QuadraticSurd`
+#    (a field) and one blanket for the whole `QuadraticInteger<B>` family
+#    (norm-Euclidean gcd rings).
+#  - `ball` (workspace sibling): `to_ball`/`to_cball` validated-numerics conversions.
+#  - `serde` (1.0): `Serialize`/`Deserialize` for the crate's value types — the
+#    canonical quadruples as plain tuples, deserialization re-running the constructors
+#    (the invariants, not the byte image, are what round-trips).
+#  - `rand` (0.10): seeded-stream sampling — `StandardUniform` over the integer rings,
+#    field-parameterized `UniformSurd`/`UniformComplexSurd` for the surds.
+poly = ["dep:dashu-poly"]
+ball = ["dep:dashu-ball"]
+serde = ["dep:serde", "dashu-int/serde"]
+rand = ["dep:rand"]
+
+[dependencies]
+dashu-ball = { path = "../ball", optional = true }
+dashu-base = { version = "0.6", default-features = false, features = ["std"] }
+dashu-int = { version = "0.6", default-features = false, features = ["std"] }
+dashu-poly = { path = "../poly", optional = true }
+dashu-ratio = { version = "0.6", default-features = false, features = ["std"] }
+# The `unit_orbit` return shape: up to six coordinate pairs, inline.
+smallvec = { version = "1", default-features = false, features = ["union"] }
+# Third-party deps — see [features].
+serde = { version = "1.0.130", optional = true, default-features = false, features = ["std"] }
+rand = { version = "0.10", optional = true, default-features = false }
+
+[dev-dependencies]
+# The serde round-trip vehicle (test-only; it does not enter the published dependency
+# graph).
+serde_json = { version = "1.0" }
+dashu-macros = { version = "0.6" }

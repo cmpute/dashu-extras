@@ -1,0 +1,51 @@
+[package]
+name = "dashu-poly"
+version = "0.1.0"
+description = "Dense univariate polynomials over arbitrary-precision coefficients — the classic computer-algebra poly layer in Rust, on dashu."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/dashu-poly"
+readme = "README.md"
+categories = ["mathematics"]
+keywords = ["polynomial", "algebra", "arbitrary-precision", "symbolic"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+default = []
+# `dashu-poly` depends on `std` (like `dashu-ball`, there is no `no_std` build — AGENTS.md); the
+# `std` feature on the `dashu-*` deps is therefore always enabled.
+# Third-party integration, latest version only (no version matrix):
+#  - `rand` (0.10): entropy-taking variants of the randomized Fp factorization kernels
+#    (Cantor-Zassenhaus, Stage 11). The default API is deterministic: the PRNG seed is derived
+#    from the polynomial's own coefficients, so factorizations are reproducible
+#    and tests stay deterministic.
+rand = ["dep:rand"]
+# `dashu-ball` is the Stage 16 validated-evaluation dependency (eval_ball/sgn_at/
+# roots_balls); it is a workspace sibling, so it needs no [patch.crates-io] entry.
+# `dashu-float` / `dashu-cmplx` are added in Stage 17 (the approximate tier), same pinning style
+# as below; their [patch.crates-io] entries are already wired in the workspace root.
+
+[dependencies]
+dashu-ball = { path = "../ball" }
+dashu-base = { version = "0.6", default-features = false, features = ["std"] }
+# The approximate tier (Stage 17): rounding coefficients. Their [patch.crates-io] entries
+# are wired in the workspace root.
+dashu-cmplx = { version = "0.6", default-features = false, features = ["std"] }
+dashu-float = { version = "0.6", default-features = false, features = ["std"] }
+dashu-int = { version = "0.6", default-features = false, features = ["std"] }
+dashu-ratio = { version = "0.6", default-features = false, features = ["std", "dashu-float"] }
+dashu-macros = { version = "0.6" }
+# third-party deps — see [features]
+# The `Poly` coefficient buffer: inline `POLY_INLINE_CAP` (= 4) coefficients,
+# spilling to the heap exactly like a `Vec`. `union` repr keeps the inline storage dense;
+# const-generic array lengths are unconditional in smallvec 1.x.
+smallvec = { version = "1", default-features = false, features = ["union"] }
+rand = { version = "0.10", optional = true, default-features = false }
+
+[dev-dependencies]

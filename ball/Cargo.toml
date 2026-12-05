@@ -1,0 +1,38 @@
+[package]
+name = "dashu-ball"
+version = "0.1.0"
+description = "Arbitrary-precision ball (interval) arithmetic — rigorous enclosures for verified real/complex computation, on dashu."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/dashu-ball"
+readme = "README.md"
+categories = ["mathematics"]
+keywords = ["ball", "interval", "arbitrary-precision", "rigorous"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+default = ["num-order"]
+# `dashu-ball` depends on `std` (the transcendental `Mag` bounds reuse `libm` via `f64::sqrt`,
+# `f64::floor`, etc.). The `std` feature on the `dashu-*` deps is therefore always enabled —
+# there is no `no_std` build.
+# Third-party integrations, latest version only (no version matrix):
+#  - `num-order` (1.2): `NumOrd`/`PartialNumOrd` for `Mag`/`Ball` and `Ord` on `Mag` (a magnitude is
+#    genuinely totally ordered). In `default`.
+#  - `rand` (0.10): random `Mag`/`Ball` constructors and the fuzz targets.
+num-order = ["dep:num-order", "dashu-float/num-order"]
+rand = ["dep:rand", "dashu-float/rand"]
+
+[dependencies]
+dashu-base = { version = "0.6", default-features = false, features = ["std"] }
+dashu-int = { version = "0.6", default-features = false, features = ["std"] }
+dashu-float = { version = "0.6", default-features = false, features = ["std"] }
+dashu-macros = { version = "0.6" }
+# third-party deps — see [features]
+num-order = { version = "1.2", optional = true }
+rand = { version = "0.10", package = "rand", optional = true, default-features = false }

@@ -1,0 +1,7 @@
+# Python build artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# the editable extension lands in site-packages, not here — but ignore any stray .so
+*.so

@@ -1,0 +1,39 @@
+[package]
+name = "dashu-algebraic"
+version = "0.1.0"
+description = "Exact real and complex algebraic numbers — minimal polynomials, isolating intervals and rectangles, exact comparison and arithmetic, on dashu."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/dashu-algebraic"
+readme = "README.md"
+categories = ["mathematics"]
+keywords = ["algebraic", "exact-arithmetic", "arbitrary-precision", "number-theory"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+default = []
+# The dashu-quadratic conversions (that crate's Stage 8 / this crate's Stage Q):
+# QuadraticSurd ⇄ RealAlgebraic and the Gaussian/Eisenstein rings ⇄ ComplexAlgebraic.
+quadratic = ["dep:dashu-quadratic"]
+# `dashu-algebraic` depends on `std` (like its siblings, there is no no_std build —
+# AGENTS.md); the `std` features on the `dashu-*` deps are therefore always enabled.
+
+[dependencies]
+dashu-ball = { path = "../ball" }
+dashu-poly = { path = "../poly" }
+dashu-base = { version = "0.6", default-features = false, features = ["std"] }
+dashu-int = { version = "0.6", default-features = false, features = ["std"] }
+dashu-quadratic = { path = "../quadratic", optional = true }
+dashu-ratio = { version = "0.6", default-features = false, features = ["std"] }
+dashu-macros = { version = "0.6" }
+
+[dev-dependencies]
+# The C1+ numeric cross-checks: Durand–Kerner roots via dashu-poly's approximate tier.
+dashu-cmplx = { version = "0.6", default-features = false, features = ["std"] }
+dashu-float = { version = "0.6", default-features = false, features = ["std"] }
