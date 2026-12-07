@@ -38,7 +38,9 @@ rand = ["dep:rand"]
 [dependencies]
 dashu-ball = { path = "../ball", optional = true }
 dashu-base = { version = "0.6", default-features = false, features = ["std"] }
-dashu-int = { version = "0.6", default-features = false, features = ["std"] }
+# 0.6.3 is the `sqrt` release: `minpoly_roots_mod` runs on the modular ring's `sqrt`.
+dashu-int = { version = "0.6.3", default-features = false, features = ["std"] }
+dashu-ntheory = { path = "../ntheory" }
 dashu-poly = { path = "../poly", optional = true }
 dashu-ratio = { version = "0.6", default-features = false, features = ["std"] }
 # The `unit_orbit` return shape: up to six coordinate pairs, inline.

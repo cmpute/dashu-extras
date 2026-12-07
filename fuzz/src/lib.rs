@@ -12,6 +12,7 @@ mod algebraic_py;
 mod ball_py;
 mod cball_py;
 mod convert;
+mod ntheory_py;
 mod poly_py;
 mod quadratic_py;
 
@@ -29,7 +30,12 @@ fn dashu_fuzz(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<quadratic_py::PyComplexSurd>()?;
     m.add_function(pyo3::wrap_pyfunction!(quadratic_py::parse_cf, m)?)?;
     m.add_function(pyo3::wrap_pyfunction!(quadratic_py::gaussian_factor, m)?)?;
-    m.add_function(pyo3::wrap_pyfunction!(quadratic_py::int_is_prime, m)?)?;
     m.add_function(pyo3::wrap_pyfunction!(quadratic_py::surd_field_of, m)?)?;
+    m.add_function(pyo3::wrap_pyfunction!(ntheory_py::is_probable_prime, m)?)?;
+    m.add_function(pyo3::wrap_pyfunction!(ntheory_py::factor, m)?)?;
+    m.add_function(pyo3::wrap_pyfunction!(ntheory_py::factor_td, m)?)?;
+    m.add_function(pyo3::wrap_pyfunction!(ntheory_py::factor_rho, m)?)?;
+    m.add_function(pyo3::wrap_pyfunction!(ntheory_py::factor_siqs, m)?)?;
+    m.add_function(pyo3::wrap_pyfunction!(ntheory_py::squarefree_part, m)?)?;
     Ok(())
 }

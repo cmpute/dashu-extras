@@ -8,7 +8,7 @@
 //! as a provided method. The sign only decides which *surface* exists (order, integer
 //! parts, continued fractions on the real side; the complex embedding on the other).
 
-use dashu_base::{DivRem, Gcd, Sign, SquareRoot};
+use dashu_base::{DivExact, Gcd, Sign, SquareRoot};
 use dashu_int::IBig;
 use dashu_ratio::RBig;
 
@@ -194,8 +194,10 @@ pub(crate) fn canonicalize_rational_parts(p: IBig, r: IBig) -> (IBig, IBig, IBig
     }
     let g = IBig::from(Gcd::gcd(&p, &r));
     if !g.is_one() {
-        p = DivRem::div_rem(p, g.clone()).0;
-        r = DivRem::div_rem(r, g).0;
+        // dashu-int's exact division: the gcd divides both parts, and `None` (a non-divisor)
+        // would be a logic error — it panics in every build.
+        p = DivExact::div_exact(p, g.clone(), &()).expect("the gcd divides p");
+        r = DivExact::div_exact(r, g, &()).expect("the gcd divides r");
     }
     (p, IBig::ZERO, IBig::ONE, r)
 }
@@ -219,9 +221,9 @@ pub(crate) fn canonicalize_surd_parts(
     }
     let g = IBig::from(Gcd::gcd(Gcd::gcd(&p, &q), &r));
     if !g.is_one() {
-        p = DivRem::div_rem(p, g.clone()).0;
-        q = DivRem::div_rem(q, g.clone()).0;
-        r = DivRem::div_rem(r, g).0;
+        p = DivExact::div_exact(p, g.clone(), &()).expect("the gcd divides p");
+        q = DivExact::div_exact(q, g.clone(), &()).expect("the gcd divides q");
+        r = DivExact::div_exact(r, g, &()).expect("the gcd divides r");
     }
     (p, q, d, r)
 }

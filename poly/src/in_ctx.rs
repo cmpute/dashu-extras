@@ -29,12 +29,12 @@ use crate::ring::{NonInvertible, Ring, TryField};
 
 /// A dense univariate polynomial over a context-carrying coefficient ring (ℤ/n): the
 /// polynomial together with its ring handle, so the full arithmetic surface of
-/// [`Poly`](Poly) is available without a static `Zero`/`One`.
+/// [`Poly`] is available without a static `Zero`/`One`.
 ///
 /// This is the context-carrying polynomial shape with value semantics: the context lives
 /// next to the polynomial because a modular polynomial without its modulus is meaningless.
-/// Division over ℤ/p (Stage 10) lives here, `Result`-shaped around
-/// [`NonInvertible`](crate::NonInvertible).
+/// Division over ℤ/p lives here, `Result`-shaped around
+/// [`NonInvertible`].
 ///
 /// # Examples
 ///
@@ -401,8 +401,8 @@ impl<C: TryField> PolyInCtx<C> {
     /// The extended gcd `(g, u, v)` with `u·self + v·other == g`, `g` monic (the zero triple
     /// when both inputs are zero).
     ///
-    /// This is Stage 13's Hensel-lift input: over ℤ/p with coprime inputs the triple is
-    /// `(1, u, v)` — a Bézout relation mod p. Fails with [`NonInvertible`] when an
+    /// This is the Hensel-lift input of ℤ factorization: over ℤ/p with
+    /// coprime inputs the triple is `(1, u, v)` — a Bézout relation mod p. Fails with [`NonInvertible`] when an
     /// intermediate division or the final monic normalization hits a non-unit — ℤ/p is not a
     /// [`Field`](crate::ring::Field) in this design, so the field-tier `xgcd` does not apply.
     ///

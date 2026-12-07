@@ -1,12 +1,12 @@
-//! The ℤ factorization: modular front end (Stage 12), Hensel lifting and recombination
-//! (Stage 13) — the classic Zassenhaus pipeline.
+//! The ℤ factorization: modular front end, Hensel lifting and recombination — the classic
+//! Zassenhaus pipeline.
 //!
-//! Stage 12 is deliberately separable — the whole "reduce mod a good prime" half,
-//! independently testable: preprocessing (content, deflation, the squarefree part over ℤ),
-//! **good-prime selection** (small primes ascending; a prime is good iff `p ∤ lc(f)` — the
-//! degree is preserved — **and** `gcd(f mod p, f′ mod p)` is trivial — `f mod p` is
-//! squarefree, which excludes every `p` dividing the discriminant), the
-//! [`IntPoly`] → [`ModPoly`] reduction, and the **Landau–Mignotte bound** on factor
+//! The "reduce mod a good prime" half is deliberately separable and independently testable:
+//! preprocessing (content, the squarefree part over ℤ), **good-prime selection** (small
+//! primes ascending; a prime is good iff `p ∤ lc(f)` — the degree is preserved — **and**
+//! `gcd(f mod p, f′ mod p)` is trivial — `f mod p` is squarefree, which excludes every `p`
+//! dividing the discriminant), the [`IntPoly`] → [`ModPoly`] reduction, and the
+//! **Landau–Mignotte bound** on factor
 //! coefficient heights (Cohen, *A Course in Computational Algebraic Number Theory*, 1996,
 //! p. 133):
 //!
@@ -16,127 +16,75 @@
 //!
 //! where `g | f`, `deg g ≤ m − 1`; the bound is the max over `j`, `|a₀|` and `|lc(f)|`.
 //! Hensel lifting then runs to `p^k ≥ 2B + 1`, which makes every true ℤ factor the unique
-//! *symmetrically lifted* image of its mod-p shadow (Stage 13).
+//! *symmetrically lifted* image of its mod-p shadow.
 
-use dashu_base::{Abs, SquareRoot, UnsignedAbs};
+use dashu_base::{Abs, DivExact, SquareRoot, UnsignedAbs};
 use dashu_int::fast_div::ConstDivisor;
+use dashu_int::modular::Reduced;
 use dashu_int::{IBig, UBig};
-use dashu_ratio::RBig;
+use dashu_ntheory::is_probable_prime;
 
 use crate::factor_fp::FpCoefficient;
 use crate::in_ctx::{ModPoly, PolyInCtx};
-use crate::poly::{IntPoly, Poly, RatPoly};
+use crate::poly::{IntPoly, Poly};
 use crate::ring::{ExactDiv, TryField};
-use dashu_int::modular::Reduced;
 
-/// The exact quotient `f / g` over ℤ, or `None` when `g` does not divide `f`.
+/// The exact quotient `f / g` over ℤ, or `None` when `g` does not divide `f` over ℤ —
+/// the candidate test the recombination and the squarefree part below are built on.
 ///
-/// Division itself runs over ℚ (the `Field` tier — exact), then each coefficient is checked
-/// for integrality; this is the `div_exact`-based candidate test the recombination (Stage 13)
-/// and the squarefree part below are built on.
-pub(crate) fn exact_div_z(f: &IntPoly, g: &IntPoly) -> Option<IntPoly> {
+/// Long division on the leading coefficients alone: every quotient coefficient is
+/// `lc(r) / lc(g)`, and the division is abandoned the moment that is not an integer — which
+/// is exactly what `dashu-int`'s exact division reports, as a `None` quotient. The test is
+/// exact for every nonzero `g` — a `Some` is verified by the final remainder being zero, and
+/// an early exit or a nonzero remainder rules out an integer quotient (with `f = g·h`, the
+/// running remainder is `g·(h − q)` whose leading coefficient is `lc(g)` times an integer).
+/// No rationals are touched. For a *primitive* `g` this is moreover the divisibility test
+/// over ℚ, by Gauss's lemma: a primitive polynomial that divides `f` over ℚ divides it
+/// over ℤ.
+fn exact_div_z(f: &IntPoly, g: &IntPoly) -> Option<IntPoly> {
     debug_assert!(f.is_normal() && g.is_normal());
-    if g.is_zero() {
-        panic!("exact_div_z by the zero polynomial");
-    }
-    if f.is_zero() {
-        return Some(IntPoly::zero());
-    }
-    let fq: RatPoly = f.iter().cloned().map(RBig::from).collect();
-    let gq: RatPoly = g.iter().cloned().map(RBig::from).collect();
-    let (q, r) = fq.div_rem(&gq);
-    if !r.is_zero() {
-        return None; // not even a ℚ[x] divisor
-    }
-    let mut coeffs = Vec::with_capacity(q.len());
-    for c in q.coeffs() {
-        let (num, den) = (c.numerator().clone(), c.denominator().clone());
-        let (int, rem) = dashu_base::DivRem::div_rem(num, IBig::from(den));
-        if !rem.is_zero() {
-            return None; // a rational coefficient — g does not divide f over ℤ
+    assert!(!g.is_zero(), "exact_div_z by the zero polynomial");
+    let dg = g.degree().expect("nonzero divisor");
+    let lc_g = g.lc().expect("nonzero divisor");
+    let mut r = f.coeffs().to_vec();
+    let mut q = vec![IBig::ZERO; f.len().saturating_sub(dg)];
+    while r.len() > dg {
+        let d = r.len() - 1 - dg;
+        let top = r[r.len() - 1].clone();
+        let t = DivExact::div_exact(top, lc_g.clone(), &())?;
+        q[d] = t.clone();
+        for (i, c) in g.coeffs().iter().enumerate() {
+            r[d + i] -= c * &t;
         }
-        coeffs.push(int);
+        r.truncate(r.len() - 1); // the leading coefficient has just become zero
     }
-    Some(Poly::from_vec(coeffs))
+    r.iter().all(IBig::is_zero).then(|| Poly::from_vec(q))
 }
 
 /// The squarefree part `f / gcd(f, f′)` of a primitive nonconstant `f` — the product of the
 /// distinct irreducible factors, each once (char 0: `f′ ≠ 0` whenever `deg f ≥ 1`).
 ///
-/// Multiplicities are recovered at recombination (Stage 13), not here: over ℤ they cannot be
-/// read off a squarefree-preserving modular image.
-pub(crate) fn squarefree_part(f: &IntPoly) -> IntPoly {
+/// Multiplicities are recovered at recombination, not here: over ℤ they cannot be read off a
+/// squarefree-preserving modular image.
+fn squarefree_part(f: &IntPoly) -> IntPoly {
     debug_assert!(f.is_normal());
     let g = f.gcd(&f.derivative());
     exact_div_z(f, &g).expect("gcd(f, f′) divides f")
 }
 
-/// The gcd of the exponents of the nonzero coefficients — the maximal `d` with
-/// `f == g(x^d)` (the deflation degree; `0` exponents never count, so constants/linears
-/// deflate by 1).
-///
-/// *Not* part of the `factor_over_z` pipeline: pre-deflating and re-inflating factors is
-/// unsound in general (Capelli — `x⁴+x²+1 = (x²+x+1)(x²−x+1)`, yet its deflation `y²+y+1`
-/// is irreducible); kept as the tested utility Stages 12/15 users reach for directly.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn deflation(f: &IntPoly) -> usize {
-    debug_assert!(f.is_normal());
-    fn gcd_usize(mut a: usize, mut b: usize) -> usize {
-        while b != 0 {
-            (a, b) = (b, a % b);
-        }
-        a
-    }
-    f.coeffs()
-        .iter()
-        .enumerate()
-        .filter(|(_, c)| !c.is_zero())
-        .map(|(i, _)| i)
-        .reduce(gcd_usize)
-        .unwrap_or(1)
-        .max(1)
-}
-
-/// Ascending primes by trial division against the previously emitted ones — deterministic,
-/// no primality API needed (dashu-int exposes none; the probe-and-fail stance is for
-/// ℤ/n arithmetic, not for generating the small primes this pipeline consumes).
-pub(crate) struct PrimeIter {
-    next: u64,
-    found: Vec<u64>,
-}
-
-impl Iterator for PrimeIter {
-    type Item = u64;
-
-    fn next(&mut self) -> Option<u64> {
-        loop {
-            let n = self.next;
-            self.next += if n < 3 { 1 } else { 2 };
-            let composite = self
-                .found
-                .iter()
-                .copied()
-                .take_while(|&q| u128::from(q) * u128::from(q) <= u128::from(n))
-                .any(|q| n % q == 0);
-            if !composite {
-                self.found.push(n);
-                return Some(n);
-            }
-        }
-    }
-}
-
-/// The prime generator: 2, 3, 5, 7, 11, … ascending.
-pub(crate) fn primes() -> PrimeIter {
-    PrimeIter {
-        next: 2,
-        found: Vec::new(),
-    }
+/// Ascending primes: 2, then the odd numbers that pass
+/// [`is_probable_prime`](dashu_ntheory::is_probable_prime).
+fn primes() -> impl Iterator<Item = u64> {
+    std::iter::once(2u64).chain(
+        (3u64..)
+            .step_by(2)
+            .filter(|&n| is_probable_prime(&UBig::from(n))),
+    )
 }
 
 /// Reduces an [`IntPoly`] modulo `p` into the `ModPoly` for `ring` — the front end's
 /// conversion (the caller owns the `ConstDivisor`, whose identity defines the ring).
-pub(crate) fn to_mod_poly<'a>(f: &IntPoly, ring: &'a ConstDivisor) -> ModPoly<'a> {
+fn to_mod_poly<'a>(f: &IntPoly, ring: &'a ConstDivisor) -> ModPoly<'a> {
     debug_assert!(f.is_normal());
     PolyInCtx::from_vec(ring, f.iter().map(|c| ring.reduce(c.clone())).collect())
 }
@@ -145,7 +93,7 @@ pub(crate) fn to_mod_poly<'a>(f: &IntPoly, ring: &'a ConstDivisor) -> ModPoly<'a
 /// `f = 2x² + 3x + 1` loses its `x²` term at `p = 2` even though the content test passes)
 /// **and** `f mod p` is squarefree (`gcd(f̄, f̄′)` trivial — excludes the primes dividing
 /// the discriminant, where irreducible factors collide mod p).
-pub(crate) fn is_good_prime(f: &IntPoly, p: u64) -> bool {
+fn is_good_prime(f: &IntPoly, p: u64) -> bool {
     debug_assert!(f.is_normal());
     let lc = match f.lc() {
         Some(lc) => lc,
@@ -165,7 +113,7 @@ pub(crate) fn is_good_prime(f: &IntPoly, p: u64) -> bool {
 /// The smallest good prime for the primitive nonconstant `f`, scanning ascending — the
 /// discriminant has finitely many prime divisors and `lc(f)` finitely many too, so the scan
 /// always terminates in practice (bounded by the smallest prime outside both sets).
-pub(crate) fn pick_good_prime(f: &IntPoly) -> u64 {
+fn pick_good_prime(f: &IntPoly) -> u64 {
     debug_assert!(f.is_normal());
     for p in primes() {
         if is_good_prime(f, p) {
@@ -184,7 +132,7 @@ pub(crate) fn pick_good_prime(f: &IntPoly) -> u64 {
 ///
 /// where `‖f‖₂` is the coefficient 2-norm; the `+1` terms below round
 /// the irrational square root up by one. Constants are their own bound (`|a₀|`).
-pub(crate) fn mignotte_bound(f: &IntPoly) -> IBig {
+fn mignotte_bound(f: &IntPoly) -> IBig {
     debug_assert!(f.is_normal());
     let m = f
         .degree()
@@ -209,10 +157,6 @@ pub(crate) fn mignotte_bound(f: &IntPoly) -> IBig {
     bound.max(lc)
 }
 
-// ---------------------------------------------------------------------------
-// Stage 13 — Hensel lifting, recombination, and the public `factor_over_z`.
-// ---------------------------------------------------------------------------
-
 /// The symmetric lift of a modular polynomial: the integer polynomial congruent to it with
 /// every coefficient in `(−modulus/2, modulus/2]` — the range in which a true ℤ factor is
 /// recoverable once the modulus exceeds twice its coefficient bound (times the unit
@@ -234,15 +178,14 @@ fn sym_lift(g: &ModPoly) -> IntPoly {
     Poly::from_vec(coeffs)
 }
 
-/// Divides every coefficient by the exact scalar `d` (exactness debug-asserted).
+/// Divides every coefficient by the exact scalar `d` (a non-divisor panics, in every build).
 fn div_exact_scalar(f: &IntPoly, d: &UBig) -> IntPoly {
     let d = IBig::from(d.clone());
     let coeffs = f
         .iter()
         .map(|c| {
-            let (q, r) = dashu_base::DivRem::div_rem(c.clone(), d.clone());
-            debug_assert!(r.is_zero());
-            q
+            DivExact::div_exact(c.clone(), d.clone(), &())
+                .expect("exact scalar division: d divides every coefficient")
         })
         .collect();
     Poly::from_vec(coeffs)
@@ -476,22 +419,36 @@ fn recombine(sq: &IntPoly, lifted: &[IntPoly], ring_k: &ConstDivisor) -> Vec<Int
 }
 
 /// Factorization over the integers: `(content, [(irreducible factor, multiplicity)])` with
-/// `content · ∏ factor^multiplicity == self` **exactly** (an integer identity, never a
+/// `content · ∏ factor^multiplicity == f` **exactly** (an integer identity, never a
 /// modular check) and every factor primitive with a positive leading coefficient — the
 /// canonical ℤ form.
 ///
-/// The pipeline: content → primitive part → squarefree part → good prime (Stage 12) →
-/// mod-p factorization (Stage 11) → quadratic Hensel lifting on a binary factor tree to
-/// `p^k ≥ 2·|lc|·(Mignotte bound) + 1` → subset recombination with exact-ℤ divisibility →
-/// multiplicities by repeated exact division. Deterministic throughout (the pinned CZ seed,
-/// the ascending prime scan, the subset enumeration order). Deflation is deliberately
-/// **not** a pipeline stage: re-inflating factors is unsound in general (Capelli — see
-/// [`deflation`]).
+/// The pipeline: content → primitive part → squarefree part → good prime → mod-p
+/// factorization ([`PolyInCtx::factor_fp`]) → quadratic Hensel lifting on a binary factor
+/// tree to `p^k ≥ 2·|lc|·(Mignotte bound) + 1` → subset recombination with exact-ℤ
+/// divisibility → multiplicities by repeated exact division. Deterministic throughout (the
+/// pinned Cantor–Zassenhaus seed, the ascending prime scan, the subset enumeration order),
+/// and the factors come out ascending by degree, then by their coefficients from the leading
+/// term down. Deflation is deliberately **not** a pipeline stage: re-inflating factors is
+/// unsound in general (Capelli — `x⁴+x²+1 = (x²+x+1)(x²−x+1)`, yet its deflation `y²+y+1`
+/// is irreducible).
 ///
 /// # Panics
 ///
-/// Panics on the zero polynomial; a constant input factors as
-/// `(itself, [])`.
+/// If `f` is the zero polynomial. A constant input factors as `(itself, [])`.
+///
+/// # Examples
+///
+/// ```
+/// # use dashu_int::IBig;
+/// # use dashu_poly::{IntPoly, factor_over_z, poly};
+/// // x⁴ − 13x² + 36 = (x − 3)(x − 2)(x + 2)(x + 3)
+/// let f: IntPoly = poly![36, 0, -13, 0, 1];
+/// let (content, factors) = factor_over_z(&f);
+/// assert_eq!(content, IBig::from(1));
+/// assert_eq!(factors.iter().map(|(g, _)| g.to_string()).collect::<Vec<_>>(),
+///            ["x - 3", "x - 2", "x + 2", "x + 3"]);
+/// ```
 pub fn factor_over_z(f: &IntPoly) -> (IBig, Vec<(IntPoly, usize)>) {
     if f.is_zero() {
         panic!("factorization of the zero polynomial");
@@ -588,6 +545,17 @@ mod tests {
         // Zero dividend; rational-coefficient rejection ((2x+2)/(2x) = 1 + 1/x).
         assert_eq!(exact_div_z(&IntPoly::zero(), &g), Some(IntPoly::zero()));
         assert_eq!(exact_div_z(&ip(&[2, 2]), &ip(&[0, 2])), None);
+        // A non-primitive divisor with an integer quotient still divides: 2x·(x+1) = 2x²+2x.
+        assert_eq!(
+            exact_div_z(&ip(&[0, 2, 2]), &ip(&[0, 2])),
+            Some(ip(&[1, 1]))
+        );
+        // Division by a constant: (3x²+3)/3, and the non-divisor (3x+1)/3.
+        assert_eq!(
+            exact_div_z(&ip(&[3, 0, 3]), &ip(&[3])),
+            Some(ip(&[1, 0, 1]))
+        );
+        assert_eq!(exact_div_z(&ip(&[1, 3]), &ip(&[3])), None);
         // Big coefficients stay exact.
         let big = ip(&[0, -1]).pow(6) - IntPoly::one(); // x⁶ − 1 = (x³−1)(x³+1)
         assert_eq!(
@@ -609,28 +577,6 @@ mod tests {
         // Already squarefree input is its own squarefree part.
         let g = ip(&[1, 0, 5, 2]);
         assert_eq!(squarefree_part(&g), g.into_primitive_part());
-    }
-
-    #[test]
-    fn deflation_degree_and_round_trip() {
-        // 4x⁴ + 8 = 4·(y + 2)(x⁴-substitution): exponents {0, 4} deflate by 4.
-        let f = ip(&[8, 0, 0, 0, 4]);
-        assert_eq!(deflation(&f), 4);
-        // deflate/inflate round trip with content accounting.
-        let content = f.content();
-        let prim = f.clone().into_primitive_part();
-        let d = deflation(&prim);
-        let deflated = prim.deflate(d).unwrap();
-        assert_eq!(deflated, ip(&[2, 1]));
-        let round_trip = deflated.inflate(d).mul_scalar(&content);
-        assert_eq!(round_trip, f);
-
-        // x³ + x: exponents {0, 3} → deflation 3.
-        assert_eq!(deflation(&ip(&[0, 0, 0, 1]).add(&ip(&[0]))), 3);
-        // Exponents {2, 3} are coprime → no deflation.
-        assert_eq!(deflation(&ip(&[0, 0, 1, 1])), 1);
-        // Constants deflate by 1.
-        assert_eq!(deflation(&ip(&[7])), 1);
     }
 
     #[test]
@@ -708,7 +654,7 @@ mod tests {
         let table = [
             (vec![6i64, 7, 1], vec![vec![1i64, 1], vec![6, 1]]), // (x+1)(x+6)
             (
-                vec![-12i64, -4, 14, 5, -3, 0, 1, 0, 1], // Stage 7's Collins pair factors
+                vec![-12i64, -4, 14, 5, -3, 0, 1, 0, 1], // a degree-8 product with (x+1) as a factor
                 vec![vec![1i64, 1]],
             ),
             (vec![-2, 0, 1], vec![vec![-2, 0, 1]]), // x² − 2 itself
@@ -991,7 +937,7 @@ mod factor_tests {
         // was run over ℤ/p^k, where the Euclid chain hits a remainder whose leading
         // coefficient is ≡ 0 (mod p) whenever the field chain drops degree abnormally —
         // for p = 5, g = x³ + 2x against h = x⁸ − 8x⁶ + 20x⁴ − 80x² + 4 (coprime mod 5,
-        // h̄ mod ḡ = 4). Emitted by dashu-algebraic's Stage-5 resultant engine
+        // h̄ mod ḡ = 4). Emitted by `dashu-algebraic`'s resultant engine
         // (2^(1/4) + √2 candidate); x⁴ − 4x² − 8x + 2 (the minimal polynomial of the
         // sum) must come out as a factor.
         let f: IntPoly = "x^14 - 4*x^12 - 8*x^10 - 32*x^8 - 236*x^6 - 304*x^4 + 16*x^2"

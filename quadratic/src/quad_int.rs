@@ -11,7 +11,7 @@ use core::marker::PhantomData;
 use core::ops::{Add, AddAssign, Mul, MulAssign, Rem, Sub, SubAssign};
 use core::str::FromStr;
 use dashu_base::UnsignedAbs;
-use dashu_int::{IBig, UBig};
+use dashu_int::{IBig, UBig, fast_div::ConstDivisor};
 
 use crate::bases::QuadraticBase;
 use crate::cf::floor_div_rem;
@@ -384,7 +384,7 @@ impl<B: QuadraticBase> QuadraticInteger<B> {
         }
         let (t, m) = B::BETA_MINPOLY;
         let mut factors: Vec<(Self, u32)> = Vec::new();
-        for (p, e) in crate::factor::factor_ubig(&self.norm()) {
+        for (p, e) in dashu_ntheory::factor(&self.norm()) {
             let p_el = QuadraticInteger {
                 a: IBig::from(p.clone()),
                 b: IBig::ZERO,
@@ -457,6 +457,9 @@ fn beta_minus<B: QuadraticBase>(s: IBig) -> QuadraticInteger<B> {
 /// The roots of `x² − T·x − M ≡ 0 (mod p)`, reduced into `[0, p)`:
 /// `None` when inert, `(s, None)` when ramified (the double root), `(s₁, Some(s₂))`
 /// when split.
+///
+/// `p` is a prime — a `factor` output — so the modular square root is complete: the
+/// discriminant has a root exactly when it is a quadratic residue.
 fn minpoly_roots_mod(t: i64, m: i64, p: &UBig) -> Option<(IBig, Option<IBig>)> {
     let p_ibig = IBig::from(p.clone());
     let reduce = |x: IBig| -> IBig {
@@ -480,27 +483,23 @@ fn minpoly_roots_mod(t: i64, m: i64, p: &UBig) -> Option<(IBig, Option<IBig>)> {
             _ => None,
         };
     }
-    // Odd p: the discriminant decides (Tonelli–Shanks finds its root).
+    // Odd p: the discriminant decides. Ramified is `p | disc` — the double root `T/2`.
     let disc = reduce(IBig::from(t * t + 4 * m));
-    let disc_ubig = disc.unsigned_abs();
-    match crate::factor::jacobi_symbol(disc_ubig.clone(), p.clone()) {
-        -1 => None,
-        0 => {
-            // The double root T/2 (p odd, so 2 is invertible).
-            let inv2 = mod_pow_half(p);
-            Some((reduce(IBig::from(t) * inv2), None))
-        }
-        1 => {
-            let r = crate::factor::tonelli_shanks(&disc_ubig, p);
-            let inv2 = mod_pow_half(p);
-            let r_ibig = IBig::from(r);
-            let s1 = reduce((IBig::from(t) + &r_ibig) * &inv2);
-            let s2 = reduce((IBig::from(t) - &r_ibig) * inv2);
-            debug_assert_ne!(s1, s2);
-            Some((s1, Some(s2)))
-        }
-        _ => unreachable!("the Jacobi symbol is one of −1, 0, 1"),
+    let inv2 = mod_pow_half(p);
+    if disc.is_zero() {
+        return Some((reduce(IBig::from(t) * &inv2), None));
     }
+    // Split is a root of the discriminant (a residue); inert is none (a non-residue).
+    let root = IBig::from(
+        ConstDivisor::new(p.clone())
+            .reduce(disc.unsigned_abs())
+            .sqrt()?
+            .residue(),
+    );
+    Some((
+        reduce((IBig::from(t) + &root) * &inv2),
+        Some(reduce((IBig::from(t) - &root) * &inv2)),
+    ))
 }
 
 /// `2⁻¹ mod p` as an `IBig` (p odd): `(p + 1)/2`.
@@ -781,7 +780,7 @@ impl<B: QuadraticBase> FromStr for QuadraticInteger<B> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bases::{Gaussian, int_is_prime};
+    use crate::bases::Gaussian;
     use crate::surd::tests::SeededStream;
     use dashu_base::Sign;
     use dashu_macros::ibig;
@@ -890,7 +889,7 @@ mod tests {
 
     /// The generic factorization battery: reconstruction, primality and canonicity of
     /// every factor, the (norm, a, b) order, double-run bit-identity, and the norm
-    /// factorization matching `factor_ubig(N(z))` prime-for-prime.
+    /// factorization matching `factor(N(z))` prime-for-prime.
     fn factor_battery<B: QuadraticBase>(z: &QuadraticInteger<B>) {
         let (u, f) = z.factor();
         let (u2, f2) = z.factor();
@@ -1174,19 +1173,6 @@ mod tests {
         assert!("3 4".parse::<G>().is_err());
         assert!("--3".parse::<G>().is_err());
         assert!("i+i".parse::<G>().is_err());
-    }
-
-    #[test]
-    fn int_is_prime_table() {
-        assert!(!int_is_prime(&UBig::from(0u8)));
-        assert!(!int_is_prime(&UBig::from(1u8)));
-        assert!(int_is_prime(&UBig::from(2u8)));
-        assert!(int_is_prime(&UBig::from(3u8)));
-        assert!(!int_is_prime(&UBig::from(4u8)));
-        assert!(int_is_prime(&UBig::from(97u8)));
-        assert!(!int_is_prime(&UBig::from(91u8))); // 7·13
-        assert!(int_is_prime(&UBig::from(1000003u32)));
-        assert!(!int_is_prime(&UBig::from(1000007u32))); // 29·34483
     }
 
     #[test]

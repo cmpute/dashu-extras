@@ -80,7 +80,7 @@ impl IntPoly {
     /// root that lands on a bisection midpoint appears as the degenerate `[m, m]`.
     ///
     /// Works on non-squarefree inputs (distinct roots, multiplicities ignored — pair with
-    /// [`IntPoly::factor_over_z`](crate::factor_over_z) for multiplicities).
+    /// [`factor_over_z`](crate::factor_over_z) for multiplicities).
     pub fn isolating_intervals(&self) -> Vec<(RBig, RBig)> {
         assert!(
             !self.is_zero(),

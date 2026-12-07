@@ -18,6 +18,7 @@ dashu-ball = { path = "../ball" }
 dashu-poly = { path = "../poly" }
 dashu-algebraic = { path = "../algebraic" }
 dashu-quadratic = { path = "../quadratic" }
+dashu-ntheory = { path = "../ntheory" }
 dashu-ratio = { version = "0.6", default-features = false, features = ["std"] }
 # The dashu-* base crates resolve to the local checkout via the workspace [patch.crates-io].
 dashu-base = { version = "0.6", default-features = false, features = ["std"] }

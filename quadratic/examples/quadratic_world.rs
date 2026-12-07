@@ -5,9 +5,10 @@
 //! Run with: `cargo run -p dashu-quadratic --example quadratic_world`
 
 use dashu_int::{IBig, UBig};
+use dashu_ntheory::is_probable_prime;
 use dashu_quadratic::{
-    int_is_prime, pell_fundamental, pell_negative, ComplexQuadraticSurd, EisensteinInt,
-    GaussianInt, QuadraticSurd, SqrtNeg2Int, Tau7Int,
+    ComplexQuadraticSurd, EisensteinInt, GaussianInt, QuadraticSurd, SqrtNeg2Int, Tau7Int,
+    pell_fundamental, pell_negative,
 };
 use dashu_ratio::RBig;
 
@@ -29,7 +30,11 @@ fn main() {
     // Arithmetic, conjugate, norm, trace — all exact.
     let a = QuadraticSurd::new(3, 2, 5, 1); // 3 + 2√5 ≈ 7.47
     let prod = &a * &phi;
-    println!("(3+2√5)·φ = {prod}, trace = {}, norm = {}", prod.trace(), prod.norm());
+    println!(
+        "(3+2√5)·φ = {prod}, trace = {}, norm = {}",
+        prod.trace(),
+        prod.norm()
+    );
     assert_eq!(&a * &a.conjugate(), QuadraticSurd::from(a.norm()));
 
     // Exact comparisons against rationals, exact floor.
@@ -106,9 +111,9 @@ fn main() {
     println!("20 = {unit} · {rendered}");
     // Verify by folding the factorization back (`powi` is the ring's binary
     // powering — no manual repeated-multiply loop needed).
-    let rebuilt = factors.iter().fold(GaussianInt::ONE, |acc, (p, k)| {
-        acc * p.powi(*k as usize)
-    });
+    let rebuilt = factors
+        .iter()
+        .fold(GaussianInt::ONE, |acc, (p, k)| acc * p.powi(*k as usize));
     assert_eq!(&unit * &rebuilt, GaussianInt::new(20, 0));
 
     // -----------------------------------------------------------------------
@@ -121,7 +126,13 @@ fn main() {
     println!("(1−ω)·ω = {} — a sixth of a turn, exact", e.mul_omega());
     // 6 = 2 · 3: 2 inert (≡ 2 mod 3), 3 ramified as −ω²(1+ω)²:
     let (_, ef) = EisensteinInt::new(6, 0).factor();
-    println!("6 = {}", ef.iter().map(|(p, k)| format!("{p}^{k}")).collect::<Vec<_>>().join(" · "));
+    println!(
+        "6 = {}",
+        ef.iter()
+            .map(|(p, k)| format!("{p}^{k}"))
+            .collect::<Vec<_>>()
+            .join(" · ")
+    );
 
     // ℤ[√−2]: two units only; √−2 itself has norm 2 (ramified).
     let s = SqrtNeg2Int::SQRT_NEG2;
@@ -140,7 +151,10 @@ fn main() {
     // -----------------------------------------------------------------------
     // 3 + 4i = (2 + i)²: an exact square root *inside* the field.
     let c = ComplexQuadraticSurd::new(3, 4, -1, 1);
-    assert_eq!(c.sqrt_in_field(), Some(ComplexQuadraticSurd::new(2, 1, -1, 1)));
+    assert_eq!(
+        c.sqrt_in_field(),
+        Some(ComplexQuadraticSurd::new(2, 1, -1, 1))
+    );
     println!("√(3+4i) = {}", c.sqrt_in_field().unwrap());
     // Exact parts: the real side is always rational, the imaginary side is a
     // real quadratic surd of ℚ(√|d|).
@@ -149,10 +163,13 @@ fn main() {
     println!("re(3+4i) = {}, im(3+4i) = {}", c.re(), c.im());
     // But √i needs √2, which ℚ(i) lacks — the answer is honestly None.
     assert_eq!(ComplexQuadraticSurd::new(0, 1, -1, 1).sqrt_in_field(), None);
-    println!("1/(1+i) = {}", ComplexQuadraticSurd::new(1, 1, -1, 1).recip());
+    println!(
+        "1/(1+i) = {}",
+        ComplexQuadraticSurd::new(1, 1, -1, 1).recip()
+    );
 
-    // The integer backends are public: deterministic MR below 13 bases,
-    // BPSW beyond — 2³¹ − 1 is prime, the strong pseudoprime 3215031751 is not.
-    assert!(int_is_prime(&UBig::from(2_147_483_647u64)));
-    assert!(!int_is_prime(&UBig::from(3_215_031_751u64)));
+    // Primality is dashu-ntheory's: deterministic Miller–Rabin through 64 bits, BPSW
+    // beyond — 2³¹ − 1 is prime, the strong pseudoprime 3215031751 is not.
+    assert!(is_probable_prime(&UBig::from(2_147_483_647u64)));
+    assert!(!is_probable_prime(&UBig::from(3_215_031_751u64)));
 }

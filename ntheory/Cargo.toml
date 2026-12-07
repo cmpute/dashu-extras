@@ -1,0 +1,40 @@
+[package]
+name = "dashu-ntheory"
+version = "0.1.0"
+description = "Elementary number theory for dashu — primality testing, integer factorization and the multiplicative structure of the integers, on dashu."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/dashu-ntheory"
+readme = "README.md"
+categories = ["mathematics"]
+keywords = ["number-theory", "primality", "factorization", "arbitrary-precision", "dashu"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+default = []
+# `dashu-ntheory` depends on `std` (like its siblings, there is no no_std build — AGENTS.md);
+# the `std` features on the `dashu-*` deps are therefore always enabled.
+
+[dependencies]
+dashu-base = { version = "0.6", default-features = false, features = ["std"] }
+# 0.6.3 is the `sqrt` release (0.6.2 brought `ModularSymbols`): the pin the kernels and the
+# consumers of the modular ring are written against.
+dashu-int = { version = "0.6.3", default-features = false, features = ["std"] }
+# The Jacobi symbol's trait (`ModularSymbols` — `dashu-int` implements it for `UBig` but does
+# not re-export it) and the word-sized modular kernels of the sieve (`mulm`, `invm`) with the
+# candidates' divisibility test (`PreModInv`): a trait method is callable only with the trait
+# in scope. The same crate, at the same version, that `dashu-int` requires unconditionally.
+num-modular = { version = "0.6.5", default-features = false }
+# The generator behind the engines' randomization — Pollard-rho's constant and the sieve's
+# polynomial groups: `Xoshiro256PlusPlus`, a named portable generator whose `seed_from_u64`
+# stream is the same on every platform and in every patch release. With no default features,
+# `rand` 0.10 brings only `rand_core` (the xoshiro generators are built in; neither entropy
+# nor the cryptographic generators are pulled in) — the same version line as the `rand`
+# features of `dashu-poly` and `dashu-quadratic`.
+rand = { version = "0.10", default-features = false }

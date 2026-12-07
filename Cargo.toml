@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["algebraic", "ball", "poly", "quadratic", "fuzz"]
+members = ["algebraic", "ball", "ntheory", "poly", "quadratic", "fuzz"]
 # `fuzz` (the dashu-fuzz PyO3 binding for the dev-only python oracle cross-checks) is opt-in: it
 # only builds via `maturin develop` from fuzz/, never as part of a bare `cargo build`/`cargo test`.
-default-members = ["algebraic", "ball", "poly", "quadratic"]
+default-members = ["algebraic", "ball", "ntheory", "poly", "quadratic"]
 
 [workspace.package]
 edition = "2024"

@@ -7,9 +7,10 @@
 
 use dashu_base::Sign;
 use dashu_int::{IBig, UBig};
+use dashu_ntheory::is_probable_prime;
 use dashu_quadratic::{
     ComplexQuadraticSurd, EisensteinInt, GaussianInt, QuadraticSurd, SqrtNeg2Int, Tau7Int,
-    Tau11Int, int_is_prime, pell_fundamental, pell_negative,
+    Tau11Int, pell_fundamental, pell_negative,
 };
 
 /// The deterministic seeded stream (the crates' shared discipline, no `rand`).
@@ -220,7 +221,7 @@ fn factor_at_scale_all_five_rings() {
         }};
     }
     let mut rng = Seeded::new(0xFAC7A);
-    let mut next = |rng: &mut Seeded| IBig::from(rng.next(600) - 300);
+    let next = |rng: &mut Seeded| IBig::from(rng.next(600) - 300);
     for _ in 0..25 {
         let g = GaussianInt::from_coords(next(&mut rng), next(&mut rng));
         let e = EisensteinInt::from_coords(next(&mut rng), next(&mut rng));
@@ -338,23 +339,23 @@ fn complex_sqrt_in_field_chains() {
 }
 
 /// The primality engine's BPSW region: every Mersenne prime with a prime exponent
-/// between the deterministic bound and 127 accepts, and strong pseudoprime patterns
-/// reject; plus the deterministic region re-checked against the known prime count
-/// below 10⁵.
+/// beyond the deterministic bound and up to 127 accepts, and strong pseudoprime
+/// patterns reject; plus the deterministic region re-checked against the known prime
+/// count below 10⁵.
 #[test]
 fn primality_engine_bpsw_region() {
-    // Mersenne primes beyond the 13-base bound (exponents 89, 107, 127 — the
-    // Mersenne-prime table) accept through BPSW; their cross-products reject.
+    // Mersenne primes beyond the deterministic bound of 2⁶⁴ (exponents 89, 107, 127 —
+    // the Mersenne-prime table) accept through BPSW; their cross-products reject.
     for e in [89usize, 107, 127] {
         let m = (UBig::from(1u8) << e) - UBig::from(1u8);
-        assert!(int_is_prime(&m), "2^{e} − 1 must classify prime");
+        assert!(is_probable_prime(&m), "2^{e} − 1 must classify prime");
     }
     let m89 = (UBig::from(1u8) << 89usize) - UBig::from(1u8);
     let m107 = (UBig::from(1u8) << 107usize) - UBig::from(1u8);
-    assert!(!int_is_prime(&(&m89 * &m107)));
+    assert!(!is_probable_prime(&(&m89 * &m107)));
     // The prime count below 10⁵ (π(10⁵) = 9592) — the deterministic region re-pinned.
     let count = (0u64..100_000)
-        .filter(|n| int_is_prime(&UBig::from(*n)))
+        .filter(|n| is_probable_prime(&UBig::from(*n)))
         .count();
     assert_eq!(count, 9592);
 }

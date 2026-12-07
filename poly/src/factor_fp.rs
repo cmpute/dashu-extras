@@ -372,6 +372,20 @@ impl<C: FpCoefficient> PolyInCtx<C> {
     /// Constants and the zero polynomial are not irreducible (`false`); every degree-1
     /// polynomial is. Fails with [`NonInvertible`] under the same prime-modulus probing
     /// rules as the rest of this module.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use dashu_int::{UBig, fast_div::ConstDivisor};
+    /// # use dashu_poly::ModPoly;
+    /// let ring = ConstDivisor::new(UBig::from(7u8));
+    /// // −1 is a non-residue modulo 7, so x² + 1 has no root — it is irreducible.
+    /// let f = ModPoly::from_vec(&ring, vec![ring.reduce(1), ring.reduce(0), ring.reduce(1)]);
+    /// assert!(f.is_irreducible().unwrap());
+    /// // x² − 1 = (x − 1)(x + 1) is not.
+    /// let g = ModPoly::from_vec(&ring, vec![ring.reduce(6), ring.reduce(0), ring.reduce(1)]);
+    /// assert!(!g.is_irreducible().unwrap());
+    /// ```
     pub fn is_irreducible(&self) -> Result<bool, NonInvertible> {
         let n = match self.degree() {
             Some(1) => return Ok(true),
@@ -398,14 +412,29 @@ impl<C: FpCoefficient> PolyInCtx<C> {
     /// The input is made monic first and its leading unit discarded (the canonical form over
     /// ℤ/n). The zero polynomial panics; a constant input has no
     /// factors.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use dashu_int::{UBig, fast_div::ConstDivisor};
+    /// # use dashu_poly::ModPoly;
+    /// let ring = ConstDivisor::new(UBig::from(5u8));
+    /// let mp = |c: &[i64]| ModPoly::from_vec(&ring, c.iter().map(|&x| ring.reduce(x)).collect());
+    /// // f = (x+1)²·(x²+2) over 𝔽₅ — x²+2 is irreducible (3 is a non-residue).
+    /// let f = mp(&[1, 1]).pow(2).mul(&mp(&[2, 0, 1]));
+    /// let factors = f.factor_fp().unwrap();
+    /// assert_eq!(factors.len(), 2);
+    /// assert_eq!(factors.iter().map(|(g, _)| g.degree()).collect::<Vec<_>>(), [Some(1), Some(2)]);
+    /// assert_eq!(factors.iter().map(|(_, e)| *e).collect::<Vec<_>>(), [2, 1]);
+    /// ```
     pub fn factor_fp(&self) -> Result<Vec<(Self, usize)>, NonInvertible> {
         let rng = seed_from(self);
         self.factor_fp_seeded(rng)
     }
 
     /// The ℤ/p squarefree splitting with multiplicities — the first stage of
-    /// [`factor_fp`](Self::factor_fp), public because Hensel lifting (Stage 13) and
-    /// squarefree-part computations want it directly.
+    /// [`factor_fp`](Self::factor_fp), public because Hensel lifting and squarefree-part
+    /// computations want it directly.
     ///
     /// Same contract as `factor_fp` on input shape (nonzero, made monic internally).
     pub fn squarefree_fp(&self) -> Result<Vec<(Self, usize)>, NonInvertible> {
@@ -419,25 +448,23 @@ impl<C: FpCoefficient> PolyInCtx<C> {
     /// The roots of `self` in 𝔽_p (each distinct root once, sorted by residue): `gcd(f,
     /// x^p − x)` followed by equal-degree factorization of the linear part. The zero
     /// polynomial panics.
-    pub fn roots(&self) -> Result<Vec<C>, NonInvertible> {
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use dashu_int::{UBig, fast_div::ConstDivisor};
+    /// # use dashu_poly::ModPoly;
+    /// let ring = ConstDivisor::new(UBig::from(7u8));
+    /// // x² − 2 over 𝔽₇: 3² = 2 and 4² = 2.
+    /// let f = ModPoly::from_vec(&ring, vec![ring.reduce(5), ring.reduce(0), ring.reduce(1)]);
+    /// let roots = f.roots_fp().unwrap();
+    /// assert_eq!(roots.iter().map(|r| r.residue()).collect::<Vec<_>>(),
+    ///            [UBig::from(3u8), UBig::from(4u8)]);
+    /// ```
+    pub fn roots_fp(&self) -> Result<Vec<C>, NonInvertible> {
         let p = C::modulus(&self.ctx);
         let g = self.linear_part(&p)?;
-        let mut rng = seed_from(&g);
-        let mut roots = roots_of_linear_product(&g, &p, &mut rng)?;
-        roots.sort_by_key(|c| c.residue_ubig());
-        Ok(roots)
-    }
-
-    /// The engine under [`roots`](Self::roots) with an explicit seed — the `rand` feature's
-    /// entry point passes entropy here.
-    #[cfg_attr(not(feature = "rand"), allow(dead_code))]
-    fn roots_seeded(&self, rng: u64) -> Result<Vec<C>, NonInvertible> {
-        let p = C::modulus(&self.ctx);
-        let g = self.linear_part(&p)?;
-        let mut rng = rng;
-        let mut roots = roots_of_linear_product(&g, &p, &mut rng)?;
-        roots.sort_by_key(|c| c.residue_ubig());
-        Ok(roots)
+        roots_of_linear_part(&g, &p, seed_from(&g))
     }
 
     /// `gcd(self, x^p − x)`: the squarefree product of the linear factors, made monic.
@@ -479,15 +506,29 @@ impl<C: FpCoefficient> PolyInCtx<C> {
     }
 }
 
+/// The distinct roots of a squarefree product of linear factors (the shared core of
+/// [`roots_fp`](PolyInCtx::roots_fp) and its entropy-taking twin): EDF at degree 1, then
+/// `r = −c₀` of each monic linear factor, sorted by residue.
+fn roots_of_linear_part<C: FpCoefficient>(
+    g: &PolyInCtx<C>,
+    p: &UBig,
+    mut rng: u64,
+) -> Result<Vec<C>, NonInvertible> {
+    let mut roots = roots_of_linear_product(g, p, &mut rng)?;
+    roots.sort_by_key(|c| c.residue_ubig());
+    Ok(roots)
+}
+
 #[cfg(feature = "rand")]
 mod rand_variants {
-    use super::FpCoefficient;
+    use super::{FpCoefficient, roots_of_linear_part};
     use crate::in_ctx::PolyInCtx;
     use crate::ring::NonInvertible;
 
     impl<C: FpCoefficient> PolyInCtx<C> {
         /// The entropy-taking [`factor_fp`](PolyInCtx::factor_fp): the CZ stream is seeded
-        /// from the caller's RNG instead of the pinned coefficient derivation.
+        /// from the caller's RNG instead of the pinned coefficient derivation. The zero
+        /// polynomial panics.
         pub fn factor_fp_with(
             &self,
             rng: &mut impl rand::Rng,
@@ -498,9 +539,12 @@ mod rand_variants {
             self.factor_fp_seeded(rng.next_u64())
         }
 
-        /// The entropy-taking [`roots`](PolyInCtx::roots).
-        pub fn roots_with(&self, rng: &mut impl rand::Rng) -> Result<Vec<C>, NonInvertible> {
-            self.roots_seeded(rng.next_u64())
+        /// The entropy-taking [`roots_fp`](PolyInCtx::roots_fp): the equal-degree stream is
+        /// seeded from the caller's RNG. The zero polynomial panics.
+        pub fn roots_fp_with(&self, rng: &mut impl rand::Rng) -> Result<Vec<C>, NonInvertible> {
+            let p = C::modulus(&self.ctx);
+            let g = self.linear_part(&p)?;
+            roots_of_linear_part(&g, &p, rng.next_u64())
         }
     }
 }
@@ -644,7 +688,7 @@ mod tests {
         let ring = ConstDivisor::new(UBig::from(5u8));
         let roots_of = |c: &[i64]| -> Vec<i64> {
             let mut r: Vec<i64> = mp(&ring, c)
-                .roots()
+                .roots_fp()
                 .unwrap()
                 .iter()
                 .map(|x| x.residue().to_string().parse().unwrap())
@@ -673,7 +717,7 @@ mod tests {
         let g = f
             .gcd_mod(&PolyInCtx::x_pow_mod(&p, &f).unwrap().sub(&x))
             .unwrap();
-        let roots = f.roots().unwrap();
+        let roots = f.roots_fp().unwrap();
         assert_eq!(roots.len(), g.degree().unwrap());
         // (x+1)²(x²+2)(x+3): only roots are −1 = 4 and −3 = 2.
         let mut rs: Vec<i64> = roots
@@ -762,7 +806,7 @@ mod tests {
         let ring = ConstDivisor::new(UBig::from(5u8));
         // A constant has no factors and no roots; a linear polynomial is its own factorization.
         assert!(mp(&ring, &[3]).factor_fp().unwrap().is_empty());
-        assert!(mp(&ring, &[3]).roots().unwrap().is_empty());
+        assert!(mp(&ring, &[3]).roots_fp().unwrap().is_empty());
         let l = mp(&ring, &[2, 4]); // 4x + 2 — non-monic linear
         assert_eq!(factor_key(&l.factor_fp().unwrap()), vec![(vec![3, 1], 1)]);
 
@@ -772,7 +816,7 @@ mod tests {
 
         // Zero polynomial: documented panics.
         assert!(std::panic::catch_unwind(|| ModPoly::zero(&ring).factor_fp()).is_err());
-        assert!(std::panic::catch_unwind(|| ModPoly::zero(&ring).roots()).is_err());
+        assert!(std::panic::catch_unwind(|| ModPoly::zero(&ring).roots_fp()).is_err());
     }
 
     #[test]
@@ -789,5 +833,50 @@ mod tests {
         // Computed once from the implementation; regenerate this literal after any *deliberate*
         // derivation change (a documented, deliberate step — never a silent edit).
         assert_eq!(acc, 15755172322473296496);
+        assert_eq!(seed_from(&f), acc);
+    }
+
+    /// The entropy-taking variants: same factorizations and roots, from any seed.
+    #[cfg(feature = "rand")]
+    #[test]
+    fn rand_variants_agree_with_the_seeded_engines() {
+        /// A deterministic stand-in for an entropy source: a plain counter.
+        struct Counter(u64);
+        impl Counter {
+            fn next_u64(&mut self) -> u64 {
+                self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1);
+                self.0 >> 11
+            }
+        }
+        impl rand::rand_core::TryRng for Counter {
+            type Error = std::convert::Infallible;
+            fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+                Ok(self.next_u64() as u32)
+            }
+            fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+                Ok(self.next_u64())
+            }
+            fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
+                for chunk in dst.chunks_mut(8) {
+                    chunk.copy_from_slice(&self.next_u64().to_le_bytes()[..chunk.len()]);
+                }
+                Ok(())
+            }
+        }
+
+        let ring = ConstDivisor::new(UBig::from(5u8));
+        let f = mp(&ring, &[1, 1])
+            .pow(2)
+            .mul(&mp(&ring, &[2, 0, 1]))
+            .mul(&mp(&ring, &[3, 1]));
+        let expected = factor_key(&f.factor_fp().unwrap());
+        let expected_roots = f.roots_fp().unwrap();
+        for seed in [0u64, 1, 0xDEAD_BEEF, u64::MAX] {
+            assert_eq!(
+                factor_key(&f.factor_fp_with(&mut Counter(seed)).unwrap()),
+                expected
+            );
+            assert_eq!(f.roots_fp_with(&mut Counter(seed)).unwrap(), expected_roots);
+        }
     }
 }

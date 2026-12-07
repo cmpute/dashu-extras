@@ -18,11 +18,11 @@ all-features = true
 
 [features]
 default = []
-# `dashu-poly` depends on `std` (like `dashu-ball`, there is no `no_std` build — AGENTS.md); the
+# `dashu-poly` depends on `std` (like `dashu-ball`, there is no no_std build — AGENTS.md); the
 # `std` feature on the `dashu-*` deps is therefore always enabled.
 # Third-party integration, latest version only (no version matrix):
 #  - `rand` (0.10): entropy-taking variants of the randomized Fp factorization kernels
-#    (Cantor-Zassenhaus, Stage 11). The default API is deterministic: the PRNG seed is derived
+#    (Cantor–Zassenhaus). The default API is deterministic: the PRNG seed is derived
 #    from the polynomial's own coefficients, so factorizations are reproducible
 #    and tests stay deterministic.
 rand = ["dep:rand"]
@@ -39,6 +39,10 @@ dashu-base = { version = "0.6", default-features = false, features = ["std"] }
 dashu-cmplx = { version = "0.6", default-features = false, features = ["std"] }
 dashu-float = { version = "0.6", default-features = false, features = ["std"] }
 dashu-int = { version = "0.6", default-features = false, features = ["std"] }
+# The primality behind ℤ factorization's good-prime scan (`is_probable_prime`); a workspace
+# sibling, so it needs no [patch.crates-io] entry. Integer number theory is that crate's:
+# statements about ℤ are never re-derived here.
+dashu-ntheory = { path = "../ntheory" }
 dashu-ratio = { version = "0.6", default-features = false, features = ["std", "dashu-float"] }
 dashu-macros = { version = "0.6" }
 # third-party deps — see [features]

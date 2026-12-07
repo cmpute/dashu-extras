@@ -9,6 +9,7 @@
 
 use dashu_base::UnsignedAbs;
 use dashu_int::{IBig, UBig};
+use dashu_ntheory::is_probable_prime;
 use smallvec::{SmallVec, smallvec};
 
 pub(crate) mod sealed {
@@ -105,10 +106,10 @@ impl QuadraticBase for Gaussian {
             let p = if a_zero { b } else { a };
             // The residue is read off the magnitude: a negative associate of an inert
             // prime is itself prime (Rust's truncated `%` keeps the dividend's sign).
-            return int_is_prime(&p.clone().unsigned_abs())
+            return is_probable_prime(&p.clone().unsigned_abs())
                 && (p.clone().unsigned_abs() % UBig::from(4u8)) == UBig::from(3u8);
         }
-        int_is_prime(&Self::norm_form(a, b))
+        is_probable_prime(&Self::norm_form(a, b))
     }
 }
 
@@ -176,10 +177,10 @@ impl QuadraticBase for Eisenstein {
             // ±p (b = 0), ±p·ω (a = 0), ±p·(1+ω) = ±p·(−ω²) (a = b).
             let p = if a_zero { b.clone() } else { a.clone() };
             let mag = p.unsigned_abs();
-            let inert = int_is_prime(&mag) && (mag % UBig::from(3u8)) == UBig::from(2u8);
+            let inert = is_probable_prime(&mag) && (mag % UBig::from(3u8)) == UBig::from(2u8);
             return inert;
         }
-        int_is_prime(&Self::norm_form(a, b))
+        is_probable_prime(&Self::norm_form(a, b))
     }
 }
 
@@ -233,9 +234,9 @@ impl QuadraticBase for SqrtNeg2 {
         if b.is_zero() {
             let mag = a.unsigned_abs();
             let r = mag.clone() % UBig::from(8u8);
-            return int_is_prime(&mag) && (r == UBig::from(5u8) || r == UBig::from(7u8));
+            return is_probable_prime(&mag) && (r == UBig::from(5u8) || r == UBig::from(7u8));
         }
-        int_is_prime(&Self::norm_form(a, b))
+        is_probable_prime(&Self::norm_form(a, b))
     }
 }
 
@@ -290,10 +291,10 @@ impl QuadraticBase for Tau7 {
         if b.is_zero() {
             let mag = a.unsigned_abs();
             let r = mag.clone() % UBig::from(7u8);
-            return int_is_prime(&mag)
+            return is_probable_prime(&mag)
                 && (r == UBig::from(3u8) || r == UBig::from(5u8) || r == UBig::from(6u8));
         }
-        int_is_prime(&Self::norm_form(a, b))
+        is_probable_prime(&Self::norm_form(a, b))
     }
 }
 
@@ -349,27 +350,15 @@ impl QuadraticBase for Tau11 {
         if b.is_zero() {
             let mag = a.unsigned_abs();
             let r = mag.clone() % UBig::from(11u8);
-            return int_is_prime(&mag)
+            return is_probable_prime(&mag)
                 && (r == UBig::from(2u8)
                     || r == UBig::from(6u8)
                     || r == UBig::from(7u8)
                     || r == UBig::from(8u8)
                     || r == UBig::from(10u8));
         }
-        int_is_prime(&Self::norm_form(a, b))
+        is_probable_prime(&Self::norm_form(a, b))
     }
-}
-
-/// Ordinary integer primality — the fast backend (Phase 2 Stage P4): trial division
-/// by the small primes, deterministic Miller–Rabin below the 13-base bound, BPSW
-/// beyond (the engines are self-implemented in the crate's `factor` module, amending
-/// v1's "blocked upstream" stance).
-///
-/// Exposed as a standalone utility (the fuzz oracle's cross-check handle, among other
-/// uses): deterministic at every size it accepts — exact
-/// below the bound, the standard BPSW stance beyond.
-pub fn int_is_prime(n: &UBig) -> bool {
-    crate::factor::is_prime(n)
 }
 
 #[cfg(test)]

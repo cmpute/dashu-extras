@@ -8,7 +8,6 @@
 //! `to_canonical_unit`, and the coordinates (for the canonical-sector contract).
 //! See `tests/test_quadratic_oracle.py`.
 
-use dashu_base::UnsignedAbs;
 use dashu_int::IBig;
 use dashu_quadratic::{
     ComplexQuadraticSurd, GaussianInt, PeriodicContinuedFraction, QuadraticSurd,
@@ -268,16 +267,6 @@ pub fn gaussian_factor(
         })
         .collect::<PyResult<_>>()?;
     (unit_pair, factor_list).into_py_any(py)
-}
-
-/// The crate's integer primality backend, exposed for the `fmpz.is_prime` cross-check.
-#[pyfunction]
-pub fn int_is_prime(
-    py: Python<'_>,
-    n: &Bound<'_, pyo3::types::PyAny>,
-) -> PyResult<pyo3::Py<pyo3::types::PyAny>> {
-    let verdict = dashu_quadratic::int_is_prime(&parse_to_ibig(n)?.unsigned_abs());
-    convert_from_ibig(&IBig::from(if verdict { 1i8 } else { 0i8 }), py)?.into_py_any(py)
 }
 
 /// The squarefree part `(d0, f)` with `n = f²·d0` — the P4 backend through its public

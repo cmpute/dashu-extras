@@ -14,12 +14,13 @@
 use core::str::FromStr;
 use dashu_base::{DivRem, Sign, UnsignedAbs};
 use dashu_int::IBig;
+use dashu_ntheory::{is_squarefree, squarefree_part};
 use dashu_ratio::RBig;
 
 use crate::kernel::{
     SurdKernels, canonicalize_rational_parts, canonicalize_surd_parts, is_rational_square,
 };
-use crate::surd::{QuadraticSurd, squarefree_part};
+use crate::surd::QuadraticSurd;
 
 /// An exact element `(p + q·√d)/r` of a complex quadratic field ℚ(√d) with `d < 0`, in
 /// canonical form.
@@ -148,7 +149,7 @@ impl ComplexQuadraticSurd {
             "ComplexQuadraticSurd::new: the radicand d must be negative (got {d})"
         );
         debug_assert!(
-            is_squarefree_negative(&d),
+            is_squarefree(&d.clone().unsigned_abs()),
             "ComplexQuadraticSurd::new_squarefree: d = {d} must be squarefree and ≤ −1"
         );
         let (p, q, d, r) = canonicalize_surd_parts(p, q, d, r);
@@ -276,7 +277,10 @@ impl ComplexQuadraticSurd {
     /// a rational exactly when `d = −1` (the ℚ(i) slice).
     pub fn im(&self) -> QuadraticSurd {
         if self.d == IBig::NEG_ONE {
-            QuadraticSurd::from(RBig::from_parts(self.q.clone(), self.r.clone().unsigned_abs()))
+            QuadraticSurd::from(RBig::from_parts(
+                self.q.clone(),
+                self.r.clone().unsigned_abs(),
+            ))
         } else {
             QuadraticSurd::new(IBig::ZERO, self.q.clone(), -self.d.clone(), self.r.clone())
         }
@@ -378,13 +382,6 @@ impl ComplexQuadraticSurd {
     pub fn field(&self) -> &IBig {
         &self.d
     }
-}
-
-/// The debug-check twin for negative radicands: `|d|` squarefree (and hence `≤ −1`,
-/// since 1 is squarefree but excluded by the caller's assert on the sign).
-fn is_squarefree_negative(d: &IBig) -> bool {
-    let (d0, _) = squarefree_part(d.clone().unsigned_abs());
-    d0 == d.clone().unsigned_abs()
 }
 
 impl dashu_base::Inverse for ComplexQuadraticSurd {

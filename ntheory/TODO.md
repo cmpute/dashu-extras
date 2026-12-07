@@ -1,0 +1,101 @@
+# `dashu-ntheory` — open items
+
+What the crate's design plan left open, kept as the plan was removed with its final stage
+(2026-12; the plan's record is in git history). Every item here was deliberately *not* in
+the shipped scope, and none is scheduled: each is piecemeal — it lands when a consumer asks
+for it, in the shape that consumer needs. All are additive: none changes an existing public
+API. The performance half of the backlog is the repo-root [`PERF.md`](../PERF.md), under
+`dashu-ntheory`; those items appear below as pointers only, so that this list is complete.
+The numbering runs through the whole file, for cross-references.
+
+## Surface
+
+Additions to the crate root's free functions:
+
+1. **Prime generation — `next_prime` / `prev_prime`.** With `is_probable_prime` public
+   these are a short candidate scan for any caller (2, then the odd numbers, skipping the
+   multiples of the small primes). Nothing in the workspace asks yet.
+2. **A `Factorization` type with multiplicative-function queries** — `radical`,
+   `euler_totient`, divisor counts and sums, the Möbius function. Later, once there are
+   queries that justify the type: today every consumer iterates `factor`'s
+   `Vec<(UBig, u32)>` directly, which stays the output convention.
+3. **CRT** — reconstructing `x` modulo a product of pairwise coprime moduli from its
+   residues. The composite-modulus square root (#8) is the use the plan named for it.
+4. **The certified-prime ℤ/p polynomial surface** — `dashu-poly`'s item again, now that
+   it depends on this crate and can run the gate (`is_probable_prime`) itself:
+   `PERF.md`, dashu-poly #7. Listed here only so the plan's record stays complete.
+5. **Word-native entry points** (`u64`-typed APIs) — none today: the `UBig` entries run on
+   word-sized kernels internally, and a typed surface waits for a consumer. The
+   Barrett/Montgomery dispatch below 256 bits (#12) would want them too.
+
+## Algorithms
+
+6. **Proven primality above 2⁶⁴ — `is_prime` by certificates.** Pocklington / BLS on
+   `n − 1`, or the elliptic-curve route — its own cost profile. Today the proven region is
+   exactly the deterministic Miller–Rabin range, and the verdict above it is BPSW's (no
+   composite passing both halves is known).
+7. **Pollard p − 1** — the factoring engine between rho and the sieves: it finds a prime
+   factor `p` whenever `p − 1` is smooth. The plan named it with the heavier engines but it is
+   absent from `PERF.md`'s list; recorded here so it is not lost.
+8. **A complete square root modulo a composite modulus** — `factor`, Hensel lifting per
+   prime power, then CRT. `dashu-int`'s `sqrt` is best-effort there: complete for a prime
+   modulus, an even modulus answered only for 0 and 1. The completion needs the
+   factorization, so it is this crate's to provide; no consumer yet (`dashu-quadratic`'s
+   `minpoly_roots_mod` only asks prime moduli).
+9. **A public prime sieve, or bulk prime generation** — returns only if ever asked for.
+   The needs today are served privately: `factor_over_z`'s good-prime scan takes the first
+   few primes through `is_probable_prime`, and the quadratic sieve's factor base runs on the
+   crate-internal Eratosthenes sieve.
+10. **The heavier factoring engines** — ECM, the sieve's next steps (block and bucket
+    sieving, several large primes, MPQS, NFS at the asymptotic end), batch cofactor handling:
+    `PERF.md`, dashu-ntheory #1–3. The compact SIQS itself landed as `factor_siqs`
+    (2026-12).
+11. **van Hoeij / LLL recombination** for `factor_over_z`, replacing the exponential subset
+    search — `dashu-poly`'s item (`PERF.md`, dashu-poly #4); listed here only for the
+    plan's record.
+12. **The Barrett/Montgomery crossover below 256 bits** — the kernels run on
+    `MontgomeryRepr` at every size, untuned at the small end: `PERF.md`, dashu-ntheory #4.
+
+## Entropy
+
+The kernels are deterministic by default — value-derived seeds, bit-identical double runs —
+and the `rand` dependency is unconditional (the deterministic entry points need the generator
+themselves); there is no entropy feature today. The plan's candidate for one:
+
+13. **Entropy-taking engine seeds** — `factor_rho`'s rho constants and `factor_siqs`'s
+    polynomial groups are drawn from a generator seeded by `n`; entropy-seeded variants
+    would be the functions' `_with` twins.
+14. **Extra Miller–Rabin rounds beyond BPSW** — random bases on top of the standard stance
+    above 2⁶⁴, for callers who want more than MR(2) + Lucas.
+
+## Outside this crate
+
+15. **`dashu-algebraic`'s `integer_nth_root_floor`** — an exact bisection for
+    `floor(n^(1/q))` whose comment says `dashu-int` ships only the square/cube root
+    intrinsics. `UBig::nth_root` is public (checked against the published 0.6.2 and 0.6.3):
+    the comment is stale and the helper duplicates a published function.
+
+## Not this crate's — settled boundaries
+
+The plan's other non-goals are dividing lines rather than deferred work. They are recorded
+so that they are not re-litigated:
+
+- **Operations on ℤ/n are `dashu-int`'s** — modular powering (`pow`), the Jacobi /
+  Legendre / Kronecker symbols (`num_modular::ModularSymbols`) and the modular square root
+  (`sqrt`), on `Reduced` and `Montgomery`. This crate exposes no `mod_pow`, no `sqrt_mod_p`
+  and no symbol of its own; `num-modular` is a direct dependency only to bring that trait,
+  the word-sized `mulm`/`invm` and the sieve's `PreModInv` into scope.
+- **Polynomial factorization stays in `dashu-poly`** — Rabin, Cantor–Zassenhaus and Hensel
+  lifting live with the rest of the polynomial algebra. `dashu-poly` depends on this crate
+  for `is_probable_prime` (the good-prime scan of ℤ factorization), never the reverse. That
+  is the workspace's rule, and it is what settles the quadratic case below too: the
+  statements about ℤ live here, a structure's own factorization lives with the structure.
+- **`dashu-quadratic`'s subject matter** — the integer rings' Euclidean `gcd`/`xgcd`,
+  primality classification and `factor()` (with the splitting classification of the
+  rational primes they rest on), continued fractions and Pell.
+- **Integer roots and factorials** — `UBig::nth_root` is `dashu-int`'s; `dashu-ball`'s
+  `factorial_u32` is a radius bound. Neither moves.
+- **`no_std`** — the workspace rule.
+- **The swap point.** If `dashu-int` grows primality or factoring upstream, this crate's
+  engines move there — the standing note the sibling docs carried, now inherited by this
+  crate alone.

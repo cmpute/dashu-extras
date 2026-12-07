@@ -133,11 +133,13 @@ pub trait GcdRing: IntegralDomain {
 /// Exact quotient by a divisor that divides `self` — the PRS family's scalar division.
 ///
 /// The pseudo-remainder/subresultant theorems guarantee exactness at every site this is used,
-/// so the contract is *checked in debug and trusted in release* (a non-exact division in
-/// release silently truncates or rounds). Crate-local rather than a dashu-base bound because
-/// no upstream trait covers both families this needs: ℤ and the primitives divide exactly via
-/// [`DivRem`](dashu_base::DivRem), ℚ divides exactly via its field `Div` — same obligation,
-/// different operator.
+/// so the contract is *checked in debug and trusted in release* for the primitive and rational
+/// families (a non-exact division in release silently truncates or rounds); over ℤ it cannot
+/// be violated silently — [`dashu-int`'s exact division](dashu_base::DivExact) reports a
+/// non-divisor as `None`, which panics here in every build. Crate-local rather than a
+/// dashu-base bound because no upstream trait covers both families this needs: ℤ divides
+/// exactly through that Hensel division, the primitives through `/`, ℚ through its field
+/// `Div` — same obligation, different operator.
 pub trait ExactDiv: Ring {
     /// The exact quotient `self / rhs`, assuming `rhs` divides `self`.
     fn exact_div(&self, rhs: &Self) -> Self;

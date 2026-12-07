@@ -3,11 +3,12 @@
 //! `EisensteinInt` = ℤ\[ω\], `SqrtNeg2Int` = ℤ\[√−2\], `Tau7Int` = ℤ\[(1+√−7)/2\],
 //! `Tau11Int` = ℤ\[(1+√−11)/2\]), and exact **periodic continued fractions** (Lagrange's
 //! signature of the quadratic world) — built on the published `dashu-int` /
-//! `dashu-ratio` / `dashu-base` crates.
+//! `dashu-ratio` / `dashu-base` crates and the workspace sibling `dashu-ntheory`.
 //!
 //! This crate lives in the standalone [`dashu-extras`] repository (separate from the core dashu
-//! workspace) and depends only on the *published* `dashu-*` crates by default. It requires
-//! `std` and is deterministic throughout (pinned tie rules, seeded tests).
+//! workspace) and depends only on the *published* `dashu-*` crates and `dashu-ntheory` by
+//! default. It requires `std` and is deterministic throughout (pinned tie rules, seeded
+//! tests).
 //!
 //! # Conventions
 //!
@@ -27,9 +28,8 @@
 //! **complete family of five norm-Euclidean rings** ([`GaussianInt`], [`EisensteinInt`],
 //! [`SqrtNeg2Int`], [`Tau7Int`], [`Tau11Int`]) over one sealed base trait, with
 //! `xgcd`, algebraic-integer predicates, ring primality and **canonical
-//! factorization**; the fast integer primality/factorization backends
-//! (deterministic Miller–Rabin, BPSW, Pollard-rho — [`int_is_prime`] as the public
-//! face); the `poly`/`ball`/`serde`/`rand` integrations; the `dashu-algebraic`
+//! factorization** (on `dashu-ntheory`'s primality and factoring); the
+//! `poly`/`ball`/`serde`/`rand` integrations; the `dashu-algebraic`
 //! conversions (that crate's `quadratic` feature, Stages Q and R — both directions,
 //! real and complex, the full degree-2 correspondence); the python fuzz oracle
 //! in `fuzz/`; and the cross-cutting stress suite.
@@ -54,8 +54,6 @@ mod cf;
 mod convert;
 /// The complex quadratic surd — the `d < 0` fields over the same shared kernels.
 mod csurd;
-/// Fast integer primality and factorization (the MR/BPSW/rho backends, crate-internal).
-mod factor;
 /// `Display` for the crate's types.
 mod fmt;
 /// The arithmetic kernels shared by the two surd types (crate-internal).
@@ -75,7 +73,7 @@ mod surd;
 /// Third-party integrations (`serde`, `rand`), each behind its feature.
 pub mod third_party;
 
-pub use bases::{Eisenstein, Gaussian, SqrtNeg2, Tau7, Tau11, int_is_prime};
+pub use bases::{Eisenstein, Gaussian, SqrtNeg2, Tau7, Tau11};
 pub use cf::{Convergents, ParseContinuedFractionError, PeriodicContinuedFraction};
 pub use csurd::{ComplexQuadraticSurd, ParseComplexSurdError};
 pub use pell::{pell_fundamental, pell_negative};

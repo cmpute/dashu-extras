@@ -19,8 +19,8 @@ The crate's fuzz-verification contract, three cross-checks:
 Plus the double-run determinism clause: a fixed seeded scan produces bit-identical
 output on a second run, and the Phase-2 surfaces: **complex surd arithmetic vs acb
 point-evaluation** (the d < 0 fields), **`factor()` vs `flint.factor` of the norm**
-prime-for-prime, **`int_is_prime` vs `fmpz.is_prime`** (the MR/BPSW backend), and the
-rough-radicand squarefree behavior.
+prime-for-prime, and the rough-radicand squarefree behavior — the last two running on
+`dashu-ntheory`, whose own oracle is `test_ntheory_oracle.py`.
 
 Run:  cd fuzz && pytest tests/test_quadratic_oracle.py -v --hypothesis-seed=0
 """
@@ -348,24 +348,6 @@ def test_gaussian_factor_vs_norm_factorization(z):
         else:
             seen[p] = seen.get(p, 0) + e
     assert norm_primes == seen, f"{norm_primes} vs flint's {seen}"
-
-
-@settings(max_examples=80, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-@given(n=st.integers(0, 10**12))
-def test_int_is_prime_vs_fmpz(n):
-    assert bool(int(dp.int_is_prime(n))) == flint.fmpz(n).is_prime()
-
-
-def test_int_is_prime_bpsw_region():
-    """Beyond the deterministic bound the BPSW stance must hold: Mersenne primes
-    accept, their neighbors' products reject."""
-    for e in (89, 107, 127):
-        m = 2**e - 1
-        assert bool(int(dp.int_is_prime(m))), f"2^{e}-1 must be prime"
-        assert not bool(int(dp.int_is_prime(m * (2**61 - 1))))
-    # Strong base-2 pseudoprimes fall to the Lucas half.
-    for psp in (2047, 3277, 4033):
-        assert not bool(int(dp.int_is_prime(psp)))
 
 
 def test_rough_radicand_squarefree():

@@ -1,0 +1,78 @@
+//! **Elementary number theory** for [dashu] — primality testing, integer factorization and
+//! the multiplicative structure of the integers, built on the published `dashu-int` /
+//! `dashu-base` crates.
+//!
+//! This crate lives in the standalone [`dashu-extras`] repository (separate from the core dashu
+//! workspace) and depends only on the *published* `dashu-*` crates and on `rand` (the
+//! engines' generator). It requires `std` and is deterministic throughout (fixed bases and
+//! parameters, value-derived seeds — bit-identical across runs). It is the floor crate of that
+//! workspace: `dashu-poly` and `dashu-quadratic` depend on it, it depends on no sibling, and
+//! it has no features.
+//!
+//! # The surface
+//!
+//! Free functions at the crate root, over `UBig`:
+//!
+//! - [`is_probable_prime`] — primality: *proven* through 64 bits by deterministic
+//!   Miller–Rabin, *probable* beyond by BPSW.
+//! - [`factor`] — the canonical prime factorization: the primes ascending with their
+//!   exponents.
+//! - [`factor_td`] / [`factor_rho`] / [`factor_siqs`] — the same factorization by one engine
+//!   each: trial division alone, Pollard's rho at every split, the self-initializing quadratic
+//!   sieve at every split. `factor` dispatches between rho and the sieve by size.
+//! - [`squarefree_part`] — the decomposition `n = f²·d₀` with `d₀` squarefree, as `(d₀, f)`.
+//! - [`is_squarefree`] — whether `n` is divisible by no square but 1.
+//!
+//! The statements about ℤ are this crate's. The operations on ℤ/n that they rest on —
+//! modular powering, the Jacobi symbol, the modular square root — are `dashu-int`'s, on its
+//! `Reduced` and `Montgomery` ring elements, and are not wrapped here. A structure's own
+//! factorization lives with the structure — `IntPoly::factor` in `dashu-poly`,
+//! `QuadraticInteger::factor` in `dashu-quadratic` — built on this crate.
+//!
+//! # Examples
+//!
+//! ```
+//! # use dashu_int::UBig;
+//! # use dashu_ntheory::{factor, is_probable_prime, is_squarefree, squarefree_part};
+//! // 2^31 − 1 is a Mersenne prime; 2^31 + 1 = 3·715827883 is not.
+//! let m31 = (UBig::from(1u8) << 31) - UBig::from(1u8);
+//! assert!(is_probable_prime(&m31));
+//! assert!(!is_probable_prime(&(&m31 + UBig::from(2u8))));
+//!
+//! // The factorization of 360 = 2³·3²·5, and its squarefree kernel.
+//! assert_eq!(
+//!     factor(&UBig::from(360u16)),
+//!     [(UBig::from(2u8), 3), (UBig::from(3u8), 2), (UBig::from(5u8), 1)]
+//! );
+//! assert_eq!(
+//!     squarefree_part(UBig::from(360u16)),
+//!     (UBig::from(10u8), UBig::from(6u8))
+//! );
+//! assert!(!is_squarefree(&UBig::from(360u16)));
+//! ```
+//!
+//! [dashu]: https://github.com/cmpute/dashu
+//! [`dashu-extras`]: https://github.com/cmpute/dashu-extras
+
+#![deny(missing_docs)]
+#![deny(clippy::dbg_macro)]
+#![deny(clippy::let_underscore_must_use)]
+
+/// The canonical prime factorization, and the engines behind it.
+mod factor;
+/// The strong Lucas probable-prime test — the second half of BPSW.
+mod lucas;
+/// One strong Miller–Rabin round.
+mod miller_rabin;
+/// The primality entry point and its three-tier dispatch.
+mod primality;
+/// Brent's Pollard-rho — the engine behind `factor_rho`.
+mod rho;
+/// The self-initializing quadratic sieve — the engine behind `factor_siqs`.
+mod siqs;
+/// The squarefree decomposition `n = f²·d₀`.
+mod squarefree;
+
+pub use factor::{factor, factor_rho, factor_siqs, factor_td};
+pub use primality::is_probable_prime;
+pub use squarefree::{is_squarefree, squarefree_part};

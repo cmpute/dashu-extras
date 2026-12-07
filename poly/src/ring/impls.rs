@@ -13,7 +13,7 @@
 //! higher-ranked forms: an explicitly-named shared lifetime would not (`for<'x> AddAssign<&'x
 //! Self>` needs the reference lifetime free, not tied to `Self`'s parameter).
 
-use dashu_base::Gcd;
+use dashu_base::{DivExact, Gcd};
 use dashu_cmplx::CBig;
 use dashu_float::FBig;
 use dashu_float::round::Round;
@@ -156,9 +156,9 @@ impl GcdRing for Relaxed {
 
 impl ExactDiv for IBig {
     fn exact_div(&self, rhs: &Self) -> Self {
-        let (q, r) = dashu_base::DivRem::div_rem(self.clone(), rhs.clone());
-        debug_assert!(r.is_zero(), "ExactDiv: {self} not divisible by {rhs}");
-        q
+        // dashu-int's Hensel exact division: `None` exactly when `rhs` does not divide `self`.
+        DivExact::div_exact(self.clone(), rhs.clone(), &())
+            .expect("ExactDiv: the divisor must divide self")
     }
 }
 

@@ -4,7 +4,8 @@ The workspace's pending performance optimizations, consolidated in one place. So
 crates' closed design plans (`PLAN.md`s, all removed at their close-outs — records in git
 history). Every item is additive — none affects
 correctness, none changes a public API; ring-specific fast kernels land behind inherent impls
-or newtype wrappers if profiling ever demands them.
+or newtype wrappers if profiling ever demands them. The items those plans left open that are
+not performance work sit next to their sources, when there are any (`ntheory/TODO.md`).
 
 ## dashu-poly
 
@@ -27,11 +28,14 @@ In rough value order:
 6. **Modular resultant** — the same CRT dispatch on the resultant side (switch above the
    heuristic thresholds, e.g. `deg g > 144` or `deg³·(bits₁+bits₂) > 6·10⁶`); today one
    subresultant chain runs on the raw inputs.
-7. **Primality-gated ℤ/p fast paths** — treating ℤ/n as a field when the modulus is
-   certainly prime; blocked upstream on `UBig::is_prime` (dashu-int exposes none).
+7. **A certified-prime ℤ/p polynomial surface** — treating ℤ/n as a field when the modulus
+   is certainly prime: the constructor runs `dashu_ntheory::is_probable_prime`, and
+   division, gcd and factorization over ℤ/p are infallible on it, instead of
+   `Result`-shaped through `TryField`. It buys surface, not speed — the `TryField` kernels
+   already match the `Field` ones.
 8. **Primitive-form kernel for `Poly<RBig>`** behind a newtype (integer coefficients +
-    common denominator, clearing the per-coefficient gcd churn) — the classic
-    rational-tier representation.
+   common denominator, clearing the per-coefficient gcd churn) — the classic
+   rational-tier representation.
 9. **VAS (Vincent–Akritas–Strzeboński) root isolation** replacing Sturm-driven bisection
    (`src/roots.rs`) — the asymptotically faster engine; Sturm bisection is exact at
    every split and ships as the primary engine.
@@ -56,28 +60,41 @@ From the crate's closed plan's P2 list:
 3. **`abs()` on high-degree values** — `√(re² + im²)` sums two degree-`2·d` parts
    through the general engine (a degree-`4·d²` candidate: degree 256 already at
    quartics) whose ℤ-factorization hits the exponential recombination — the van Hoeij
-   item (poly #5) or a dedicated `abs` resultant `Res_y(P(y), P(x·ȳ/y))`-style kernel
+   item (poly #4) or a dedicated `abs` resultant `Res_y(P(y), P(x·ȳ/y))`-style kernel
    closes it.
 
-## dashu-quadratic
+## dashu-ntheory
 
-The Phase-2 plan declared "fast batch/GPU-style factorization, ECM, NFS" a non-goal with
-Pollard-rho + BPSW as the stated ceiling — revived here as backlog items (the swap point
-stays: if `dashu-int` grows factoring upstream, the crate's engines move there):
+The plan declared heavier factoring engines a non-goal with Pollard-rho + BPSW as the
+stated ceiling — the factoring items revived here as backlog (they moved from
+`dashu-quadratic` with the kernels; the swap point stays: if `dashu-int` grows factoring
+upstream, this crate's engines move there):
 
 1. **ECM** (Lenstra elliptic-curve method) — the standard engine beyond Pollard-rho's
    expected-`O(√p)` splitting: sub-exponential in the *smallest* prime factor, so it
-   rescues exactly the cases `squarefree_part`'s genuinely-rough backend and `factor_ubig`
-   fear — large norms whose rough residue hides a big prime. Needs only modular
-   arithmetic on `IBig` (Montgomery-style mulmod); a Suyama-parametrized stage-1/stage-2
-   without the FFT extensions is the proportionate first build.
-2. **Quadratic-sieve-class engines** (MPQS, NFS at the asymptotic end) — general-purpose
-   factoring whose cost tracks the number's full size, not its smallest factor; only pays
-   off on semiprime-shaped norms with two large primes, where ECM's curve-hoping
-   degenerates. Heavy machinery — build only on demand.
+   rescues exactly the cases `squarefree_part`'s genuinely-rough backend and `factor`
+   fear — large norms whose rough residue hides a big prime. The modular arithmetic it
+   needs is the kernels' own Montgomery ring (`dashu-int`'s `MontgomeryRepr`); a
+   Suyama-parametrized stage-1/stage-2 without the FFT extensions is the proportionate
+   first build.
+2. **The quadratic sieve's next steps** — the compact SIQS landed as `factor_siqs` (a
+   single-large-prime engine: full-interval `u16` logarithm sieve, dense bitset elimination,
+   single-threaded; about 8 s for a 60-digit semiprime), and `factor` dispatches to it from
+   64 bits. What stays open, in measured weight order: the sieve passes (61% of the time at
+   60 digits — block sieving keeps them cache-resident, bucket sieving and several large
+   primes raise the yield per position), the per-polynomial root initialization (15% — an
+   incremental `b mod p` instead of one per prime), structured or Lanczos linear algebra
+   (the dense elimination is `O(k²·R)` over an `R·(k + R)`-bit matrix — 7% of the time and a
+   few megabytes at 60 digits, a gigabyte and minutes around 90), threads, and MPQS/NFS at
+   the asymptotic end.
 3. **Batch cofactor handling** — product-tree batch gcd/trial division (Bernstein-style)
-   over many element norms at once, for bulk `factor()` workloads; GPU-style batching
-   stays out of scope (a CPU `std` crate).
+   over many values at once, for bulk `factor` workloads (the integer rings' `factor()`
+   over element norms among them); GPU-style batching stays out of scope (a CPU `std`
+   crate).
+4. **Barrett/Montgomery crossover below 256 bits** — the kernels run on `MontgomeryRepr`
+   at every size, untuned at the small end where `dashu-int`'s own guidance still favors
+   Barrett (Montgomery pulls ahead from roughly 256 bits). Nothing depends on the choice;
+   a dispatch would want the word-native entry points of `ntheory/TODO.md` (#5 there).
 
 ## dashu-ball
 

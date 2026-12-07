@@ -5,7 +5,8 @@ surds `ℚ(√d)`, the complete family of five norm-Euclidean imaginary integer 
 (`GaussianInt` = ℤ[i], `EisensteinInt` = ℤ[ω], `SqrtNeg2Int` = ℤ[√−2],
 `Tau7Int` = ℤ[(1+√−7)/2], `Tau11Int` = ℤ[(1+√−11)/2]), and exact **periodic continued
 fractions** (Lagrange's signature of the quadratic world), built on the published
-`dashu-int` / `dashu-ratio` / `dashu-base` crates.
+`dashu-int` / `dashu-ratio` / `dashu-base` crates and the workspace sibling
+`dashu-ntheory`.
 
 The emphasized feature: conversion from a quadratic surd to its periodic continued fraction,
 exact and complete — pre-period and period both, by an integer-only algorithm — with the exact
@@ -13,8 +14,8 @@ inverse (`to_surd`), exact convergents, and the Pell equation solution as natura
 
 This crate lives in the standalone
 [`dashu-extras`](https://github.com/cmpute/dashu-extras) repository (separate from the core
-dashu workspace) and depends only on published `dashu-*` crates by default. It targets a
-recent toolchain (MSRV 1.85, edition 2024) and requires `std`.
+dashu workspace) and depends only on published `dashu-*` crates and `dashu-ntheory` by
+default. It targets a recent toolchain (MSRV 1.85, edition 2024) and requires `std`.
 
 ## Status
 
@@ -24,8 +25,8 @@ square roots), `ComplexQuadraticSurd` (the `d < 0` fields, ℚ(i) included),
 `PeriodicContinuedFraction` with convergents, Pell's equation, the **complete family
 of five norm-Euclidean integer rings** (`GaussianInt`, `EisensteinInt`, `SqrtNeg2Int`,
 `Tau7Int`, `Tau11Int`) with Bézout `xgcd`, algebraic-integer predicates and canonical
-prime `factor()`, the fast integer primality/factorization engine (deterministic
-Miller–Rabin, BPSW, Pollard–rho), the integrations below, the `dashu-algebraic`
+prime `factor()` (on `dashu-ntheory`'s primality and factoring), the integrations below,
+the `dashu-algebraic`
 conversions (that crate's `quadratic` feature — Stages Q and R, the full degree-2
 correspondence both ways), and the dev-only fuzz oracle in `fuzz/`.
 

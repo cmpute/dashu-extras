@@ -25,7 +25,9 @@
 //! `Result`-shaped division and inversion; factorization over 𝔽_p (Cantor–Zassenhaus) and ℤ
 //! (Hensel + recombination); Sturm sequences, real-root isolation and exact comparison;
 //! validated evaluation and ball-certified roots; and the float tier with complex root
-//! finding (Durand–Kerner). The coefficient-trait design was fixed by a full review of the
+//! finding (Durand–Kerner). Integer number theory — the primality behind ℤ factorization's
+//! good-prime scan — is `dashu-ntheory`'s, on which this crate depends. The
+//! coefficient-trait design was fixed by a full review of the
 //! dashu v0.6 API surface; the data-structure discipline (ascending storage, eager normalization,
 //! inline-first buffers) is the standard bignum-library one; the capability requirements are
 //! back-derived from the future `dashu-algebraic` crate.
@@ -37,7 +39,7 @@
 //! monic over fields and ℤ/p; the randomized factorizations are deterministic by default
 //! (the PRNG seed derives from the coefficients) and the 𝔽_p root lists come out sorted by
 //! residue. The algebraic tier decides the division story — monic division over fields,
-//! fraction-free pseudo-division over ℤ, `Result`-shaped over ℤ/p — and the power method
+//! fraction-free pseudo-division over ℤ, `Result`-shaped over ℤ/n — and the power method
 //! takes `usize` (`pow`): a negative power is a division, not a `pow`.
 //!
 //! # Example
@@ -95,8 +97,7 @@ mod div;
 mod eval;
 /// Factorization over prime fields: Rabin, DDF, EDF (Cantor–Zassenhaus), roots mod p.
 mod factor_fp;
-/// The ℤ factorization: modular front end (Stage 12), Hensel lifting and recombination
-/// (Stage 13).
+/// The ℤ factorization: good-prime selection, Hensel lifting and recombination.
 mod factor_z;
 /// `Display` — human-readable decimal rendering (descending powers).
 mod fmt;

@@ -17,7 +17,8 @@
 
 use core::cmp::Ordering;
 use dashu_base::{DivRem, Sign, SquareRoot, UnsignedAbs};
-use dashu_int::{IBig, UBig};
+use dashu_int::IBig;
+use dashu_ntheory::{is_squarefree, squarefree_part};
 use dashu_ratio::RBig;
 
 use crate::kernel::{SurdKernels, canonicalize_rational_parts, canonicalize_surd_parts};
@@ -408,80 +409,6 @@ fn order_parts(p: &IBig, q: &IBig, d: &IBig) -> Ordering {
         // function total.
         Ordering::Equal => Ordering::Equal,
     }
-}
-
-/// The smooth bound of [`squarefree_part`]'s first phase: trial division by 2 and the
-/// odds below it.
-const SMOOTH_BOUND: u64 = 10_000;
-
-/// The squarefree decomposition `n = f²·d₀` with `d₀` squarefree, exact at any size —
-/// the P4 backends: (1) trial division by the smooth primes; (2) a
-/// perfect-square test on the rough residue — *always* the shape of a
-/// continued-fraction round trip, whose discriminant is `f²·d₀` with `d₀`'s primes
-/// smooth, so the answer completes in closed form at any size; (3) a genuinely rough
-/// residue falls to the factoring backend (exact within the Pollard-rho/BPSW ceiling —
-/// v1's `O(√n)` trial-division fallback retires behind the same signature).
-pub(crate) fn squarefree_part(n: UBig) -> (UBig, UBig) {
-    debug_assert!(!n.is_zero());
-    let mut rest = n;
-    let mut squarefree = UBig::ONE;
-    let mut factor = UBig::ONE;
-
-    let strip = |rest: &mut UBig, p: &UBig, squarefree: &mut UBig, factor: &mut UBig| {
-        let mut e = 0usize;
-        loop {
-            let (q, rem) = DivRem::div_rem(rest.clone(), p.clone());
-            if rem.is_zero() {
-                *rest = q;
-                e += 1;
-            } else {
-                break;
-            }
-        }
-        if e & 1 == 1 {
-            *squarefree *= p;
-        }
-        for _ in 0..e / 2 {
-            *factor *= p;
-        }
-    };
-
-    strip(&mut rest, &UBig::from(2u8), &mut squarefree, &mut factor);
-    let mut p = UBig::from(3u8);
-    // Phase 1: the smooth primes (2 and the odds — primality of the divisor is not
-    // needed for correctness, only for speed).
-    while &p * &p <= rest && p < UBig::from(SMOOTH_BOUND) {
-        strip(&mut rest, &p, &mut squarefree, &mut factor);
-        p += 2u8;
-    }
-    if !(&p * &p <= rest) {
-        // The classical termination: whatever survived is prime with exponent 1.
-        if !rest.is_one() {
-            squarefree *= rest;
-        }
-        return (squarefree, factor);
-    }
-    // Phase 2: a perfect-square rough residue is entirely the square factor.
-    let rough_sqrt = rest.clone().sqrt();
-    if &rough_sqrt * &rough_sqrt == rest {
-        return (squarefree, factor * rough_sqrt);
-    }
-    // Phase 3: genuinely rough — the factoring backend.
-    for (p, e) in crate::factor::factor_ubig(&rest) {
-        if e & 1 == 1 {
-            squarefree *= &p;
-        }
-        for _ in 0..e / 2 {
-            factor *= &p;
-        }
-    }
-    (squarefree, factor)
-}
-
-/// Whether `n` is squarefree — the debug-check twin of [`squarefree_part`].
-fn is_squarefree(n: &UBig) -> bool {
-    let (d0, _) = squarefree_part(n.clone());
-    d0 == *n
 }
 
 /// A shrinking rational bracket `[lo, hi]` on `√d` for squarefree `d > 1`, seeded by the
@@ -1057,42 +984,5 @@ pub(crate) mod tests {
         assert_eq!(surd(6, 0, 1, 4).to_string(), "3/2");
         assert_eq!(surd(0, 1, 3, 1).to_string(), "√3");
         assert_eq!(surd(0, -2, 3, 1).to_string(), "-2√3");
-    }
-
-    #[test]
-    fn squarefree_part_table() {
-        assert_eq!(
-            squarefree_part(UBig::from(2u8)),
-            (UBig::from(2u8), UBig::from(1u8))
-        );
-        assert_eq!(
-            squarefree_part(UBig::from(12u8)),
-            (UBig::from(3u8), UBig::from(2u8))
-        );
-        assert_eq!(
-            squarefree_part(UBig::from(49u8)),
-            (UBig::from(1u8), UBig::from(7u8))
-        );
-        assert_eq!(
-            squarefree_part(UBig::from(360u16)), // 2³·3²·5 → f = 2·3, d₀ = 2·5
-            (UBig::from(10u8), UBig::from(6u8))
-        );
-        assert_eq!(
-            squarefree_part(UBig::from(1u8)),
-            (UBig::from(1u8), UBig::from(1u8))
-        );
-        // A prime survives intact, whatever its size.
-        let (d0, f) = squarefree_part(UBig::from(1000003u32));
-        assert_eq!((d0, f), (UBig::from(1000003u32), UBig::from(1u8)));
-        // The CF round-trip shape at scale: a 40-digit square factor times a smooth
-        // kernel — phase 2's closed form, no factoring.
-        let big_f = UBig::from(10u32).pow(40) + UBig::from(7u8);
-        let (d0, f) = squarefree_part(&big_f * &big_f * 6u32);
-        assert_eq!((d0, f), (UBig::from(6u32), big_f));
-        // A genuinely rough residue falls to the factoring backend: 998_009 and
-        // 999_983 are primes (oracle-verified), so 998009²·999983·... — one rough prime
-        // of odd exponent and two of even.
-        let (d0, f) = squarefree_part(UBig::from(998_009u64) * UBig::from(998_009u64) * 999_983u64);
-        assert_eq!((d0, f), (UBig::from(999_983u64), UBig::from(998_009u64)));
     }
 }

@@ -5,9 +5,9 @@
 //!
 //! Run with: `cargo run -p dashu-poly --example classic_algebra`
 
-use dashu_int::{fast_div::ConstDivisor, UBig};
+use dashu_int::{UBig, fast_div::ConstDivisor};
 use dashu_macros::ibig;
-use dashu_poly::{eval_ball, poly, sgn_at, IntPoly, ModPoly, Poly, RatPoly, SturmSequence};
+use dashu_poly::{IntPoly, ModPoly, Poly, RatPoly, SturmSequence, eval_ball, poly, sgn_at};
 use dashu_ratio::RBig;
 
 fn main() {
@@ -86,7 +86,10 @@ fn main() {
     let sturm = SturmSequence::of(&f);
     assert_eq!(sturm.count_roots(&RBig::from(-10), &RBig::from(10)), 4);
     assert_eq!(f.distinct_real_roots(), 4);
-    println!("Sturm: 4 distinct real roots, chain of {} polynomials", sturm.chain().len());
+    println!(
+        "Sturm: 4 distinct real roots, chain of {} polynomials",
+        sturm.chain().len()
+    );
 
     // Isolating intervals (open, with rational endpoints), refinable to any depth.
     let mut intervals = f.isolating_intervals();
@@ -114,15 +117,29 @@ fn main() {
     println!("f mod 7 factors as:");
     for (p, k) in &factorization {
         // No Display on the ℤ/p tier: print the ascending residues instead.
-        let terms = p.coeffs().iter().map(|c| c.residue().to_string()).collect::<Vec<_>>();
+        let terms = p
+            .coeffs()
+            .iter()
+            .map(|c| c.residue().to_string())
+            .collect::<Vec<_>>();
         println!("  ({})^{k}", terms.join(", "));
     }
     // The ℤ roots reduce to four of the six nonzero residues mod 7, sorted
     // by residue (the crate's deterministic output order).
-    let roots = f7.roots().unwrap();
-    println!("roots in 𝔽₇: {:?}", roots.iter().map(|c| c.residue()).collect::<Vec<_>>());
-    assert_eq!(roots.iter().map(|c| c.residue()).collect::<Vec<_>>(),
-               vec![UBig::from(2u8), UBig::from(3u8), UBig::from(4u8), UBig::from(5u8)]);
+    let roots = f7.roots_fp().unwrap();
+    println!(
+        "roots in 𝔽₇: {:?}",
+        roots.iter().map(|c| c.residue()).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        roots.iter().map(|c| c.residue()).collect::<Vec<_>>(),
+        vec![
+            UBig::from(2u8),
+            UBig::from(3u8),
+            UBig::from(4u8),
+            UBig::from(5u8)
+        ]
+    );
     assert!(!f7.is_irreducible().unwrap());
 
     // -----------------------------------------------------------------------
