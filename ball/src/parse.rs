@@ -14,8 +14,8 @@
 //! radius of ~one ulp. The radius part parses the same way and is folded in through its own
 //! round-up magnitude. `"inf"`/`"nan"` map to the point infinities / [`Ball::INDETERMINATE`].
 //!
-//! [`FromStr`] picks the working precision from the input (`4·digits + 16` bits — every given
-//! digit is significant); [`Ball::from_str_prec`] takes it explicitly.
+//! [`FromStr`](core::str::FromStr) picks the working precision from the input (`4·digits + 16`
+//! bits — every given digit is significant); [`Ball::from_str_prec`] takes it explicitly.
 
 use crate::ball::Ball;
 use core::str::FromStr;

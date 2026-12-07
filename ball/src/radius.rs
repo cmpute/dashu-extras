@@ -16,14 +16,15 @@
 //! for `+∞`, so it can never collide with a finite value; exponent arithmetic saturates, and
 //! saturating past the limit yields `+∞` (a sound over-bound) rather than wrapping.
 //!
-//! The field is [`isize`] — exactly the [`Repr`] exponent's type and width (16 bytes on 64-bit
-//! platforms) — while the *intermediate* exponent arithmetic (the transcendental folds, the
-//! power-of-two helpers) runs at [`i128`] width and narrows into the field with saturation
-//! (`narrow_exp`). A wider `i128` field was tried before (the `dashu-float` 0.6.1 fix: the
-//! radius bookkeeping of `exp(x)` for `x ≈ 10^19` needs an exponent of `≈ 1.6·10^19 >
-//! isize::MAX`) and traded back for the halved size: past the `isize` ceiling such bounds
-//! saturate to `+∞` — still sound, just loose. The public `isize`-taking constructors
-//! (`from_pow2`, `mul_pow2`, `cmp_pow2`) route through those `i128` helpers.
+//! The field is [`isize`] — exactly the [`Repr`](dashu_float::Repr) exponent's type and width
+//! (16 bytes on 64-bit platforms) — while the *intermediate* exponent arithmetic (the
+//! transcendental folds, the power-of-two helpers) runs at [`i128`] width and narrows into the
+//! field with saturation (`narrow_exp`). A wider `i128` field was tried before (the
+//! `dashu-float` 0.6.1 fix: the radius bookkeeping of `exp(x)` for `x ≈ 10^19` needs an
+//! exponent of `≈ 1.6·10^19 > isize::MAX`) and traded back for the halved size: past the
+//! `isize` ceiling such bounds saturate to `+∞` — still sound, just loose. The public
+//! `isize`-taking constructors (`from_pow2`, `mul_pow2`, `cmp_pow2`) route through those
+//! `i128` helpers.
 //!
 //! # Rounding direction
 //!

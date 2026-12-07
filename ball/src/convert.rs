@@ -1,11 +1,11 @@
 //! Conversions between [`Ball`] and the other numeric types.
 //!
-//! Infallible directions are `From` impls: an [`IBig`] (exact midpoint), an `f64`/`f32`/integer
-//! primitive (exact — every finite primitive is dyadic; `NaN` → [`Ball::INDETERMINATE`]), an
-//! [`FBig`](dashu_float::FBig) (the value only; the float's *context precision* does not
-//! transfer — a ball's precision is per-op). The rational → ball direction is
-//! precision-explicit ([`Ball::from_ratio`]) because a non-dyadic rational has no natural
-//! midpoint — a plain `From` would hide the rounding.
+//! Infallible directions are `From` impls: an [`IBig`](dashu_int::IBig) (exact midpoint), an
+//! `f64`/`f32`/integer primitive (exact — every finite primitive is dyadic;
+//! `NaN` → [`Ball::INDETERMINATE`]), an [`FBig`](dashu_float::FBig) (the value only; the
+//! float's *context precision* does not transfer — a ball's precision is per-op). The
+//! rational → ball direction is precision-explicit ([`Ball::from_ratio`]) because a non-dyadic
+//! rational has no natural midpoint — a plain `From` would hide the rounding.
 //!
 //! The outbound direction rounds: [`Ball::to_f64`] returns the midpoint rounded to nearest with
 //! an **absolute error bound** covering the radius and the conversion — `value ± error`

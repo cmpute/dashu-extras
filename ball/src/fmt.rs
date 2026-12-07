@@ -8,7 +8,7 @@
 //! digit count with the rounding error folded back into the radius:
 //!
 //! * the midpoint truncation charges its dropped tail into the radius,
-//! * the radius is rounded **up** to [`RADIUS_DIGITS`] digits,
+//! * the radius is rounded **up** to 3 digits (`RADIUS_DIGITS`),
 //! * with `more = false` the digit count is first capped at the ball's *relative accuracy*
 //!   (`acc·0.301 + 2` decimal digits), and a second rigorous pass may drop one more digit when
 //!   a midpoint ulp plus the radius's leading digit would overstate the accuracy — so every
@@ -16,8 +16,9 @@
 //!
 //! Layout: `[mid +/- rad]` (radius suppressed when zero or under
 //! `no_radius`), `[+/- rad]` when no midpoint digit survives, fixed-point when the decimal
-//! exponent lands in `[-4, max(6, n-1))` and `x.yyye±zz` otherwise. [`Display`] maps `{:.n}` to
-//! the digit count (default 6) and `{:#}` to `no_radius`.
+//! exponent lands in `[-4, max(6, n-1))` and `x.yyye±zz` otherwise.
+//! [`Display`](core::fmt::Display) maps `{:.n}` to the digit count (default 6) and `{:#}` to
+//! `no_radius`.
 
 use crate::ball::Ball;
 use crate::cmp::floor_repr;
@@ -337,7 +338,8 @@ pub fn render(x: &Ball, digits: usize, no_radius: bool) -> String {
 }
 
 impl Ball {
-    /// The decimal rendering behind [`Display`] — see the [`fmt`](crate::fmt) module.
+    /// The decimal rendering behind [`Display`](core::fmt::Display) — see the
+    /// [`fmt`](crate::fmt) module.
     /// `digits` = midpoint digit count, `no_radius` suppresses the `+/- …` part.
     pub fn to_str_digits(&self, digits: usize, no_radius: bool) -> String {
         render(self, digits, no_radius)

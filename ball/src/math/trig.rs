@@ -440,7 +440,7 @@ impl Ball {
     /// series work, at a cost independent of `|x|` (`sin_pi(2^1000)` needs no extra guard bits).
     /// Radius: `π·rad + ε` (`|d/dx sin πx| = π·|cos πx| ≤ π`) for narrow balls; a ball spanning a
     /// full period (radius ≥ 1) yields the full range `[-1, 1]`; in between, the interval
-    /// reduction returns the tight image (exact integer shift — see [`Ball::sin_cos_pi_wide`]).
+    /// reduction returns the tight image (exact integer shift — see `sin_cos_pi_wide`).
     pub fn sin_pi(&self, prec: usize) -> Ball {
         self.sin_cos_pi_impl(prec).0
     }
