@@ -15,9 +15,9 @@ workspace sibling, and with no features. It targets a recent toolchain (MSRV 1.8
 
 **Complete** (2026-12): the surface below. `dashu-poly` and `dashu-quadratic` take their
 statements about ℤ from here — `dashu-quadratic`'s private copies of the kernels are gone —
-and the dev-only fuzz oracle cross-checks it. The design plan is closed (its record lives in
-git history); what it left unscheduled is kept in [`TODO.md`](TODO.md). What this crate
-ships, as free functions at the crate root:
+and the dev-only fuzz oracle cross-checks it. The design plan is closed; what it left
+unscheduled is kept in [`TODO.md`](TODO.md). What this crate ships, as free functions at the
+crate root:
 
 - `is_probable_prime(&UBig)` — primality in three tiers: *proven* through 2³² by strong
   Miller–Rabin with the bases 2, 7, 61, *proven* through 2⁶⁴ by the seven-base set, and

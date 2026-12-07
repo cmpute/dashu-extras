@@ -1,5 +1,4 @@
-//! **Complex algebraic numbers** — Phase 2 of the crate, complete (the plan's record
-//! lives in git history).
+//! **Complex algebraic numbers** — Phase 2 of the crate, complete.
 //!
 //! [`ComplexAlgebraic`](crate::ComplexAlgebraic) is a complex root of its
 //! canonical minimal polynomial over ℤ (real coefficients), pinned down by an exact
@@ -177,7 +176,10 @@ mod tests {
         assert_eq!(z2.degree(), 2);
         assert_eq!(z2.minimal_polynomial(), ip(&[9, -2, 1]));
         // z · conj(z) = 3 — the norm collapse.
-        assert_eq!((&z * &z.conjugate()).to_gaussian_rational(), Some((r(3), r(0))));
+        assert_eq!(
+            (&z * &z.conjugate()).to_gaussian_rational(),
+            Some((r(3), r(0)))
+        );
         // (i√2)·√2 = 2i: degrees collapse by algebra.
         let p = &ComplexAlgebraic::root_of(&ip(&[2, 0, 1]), 1).unwrap()
             * ComplexAlgebraic::from(RealAlgebraic::root_of(&ip(&[-2, 0, 1]), 1).unwrap());

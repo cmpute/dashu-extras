@@ -5,15 +5,16 @@ the classic computer-algebra poly layer in Rust (arithmetic, GCD, factorization,
 isolation), built on the published `dashu-int` / `dashu-ratio` / `dashu-base` crates.
 
 One generic type `Poly<C>` over an *algebraic tier hierarchy* of coefficient traits — integers
-(`IBig`), rationals (`RBig`), modular rings (ℤ/n), and later floats/complex (`FBig`/`CBig`): the
-tier bound states which algebra the coefficient operators implement, so pseudo-division and
-content are selected over ℤ, monic division over ℚ, `Result`-shaped division over ℤ/n, and
-validated numerics over floats — by trait bounds, not by copy-pasted per-type code.
+(`IBig`), rationals (`RBig`), modular rings (ℤ/n), and the approximate tier for floats/complex
+(`FBig`/`CBig`): the tier bound states which algebra the coefficient operators implement, so
+pseudo-division and content are selected over ℤ, monic division over ℚ, `Result`-shaped
+division over ℤ/n, and validated numerics over floats — by trait bounds, not by copy-pasted
+per-type code.
 
 This crate lives in the standalone [`dashu-extras`](https://github.com/cmpute/dashu-extras)
-repository (separate from the core dashu workspace) and depends only on published `dashu-*`
-crates. It targets a recent toolchain (MSRV 1.85, edition 2024), a minimal third-party surface,
-and requires `std`.
+repository (separate from the core dashu workspace) and depends on the published core
+`dashu-*` crates and two sibling crates, `dashu-ball` and `dashu-ntheory`. It targets a recent
+toolchain (MSRV 1.85, edition 2024), a minimal third-party surface, and requires `std`.
 
 ## Status
 
@@ -25,10 +26,9 @@ GCD/resultant/discriminant, squarefree — factorization over prime fields (Cant
 and over ℤ (Hensel lifting + recombination), `PolyInCtx`/`ModPoly` over ℤ/n, Sturm sequences
 and real-root isolation with exact comparison, ball-arithmetic integration (validated
 evaluation and refinement — the engine the `dashu-algebraic` crate builds on), and the
-approximate tier with complex root finding. The plan's record lives in git history; the
-remaining performance backlog (HGCD, Karatsuba,
-van Hoeij recombination, …) is additive and listed in the repo-root
-[`PERF.md`](../PERF.md).
+approximate tier with complex root finding. The remaining performance backlog (HGCD,
+Karatsuba, van Hoeij recombination, …) is additive and listed in the repository's
+[`PERF.md`](https://github.com/cmpute/dashu-extras/blob/master/PERF.md).
 
 ## License
 

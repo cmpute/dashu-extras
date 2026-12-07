@@ -47,8 +47,9 @@ The complex twin `ComplexAlgebraic`:
 
 This crate lives in the standalone
 [`dashu-extras`](https://github.com/cmpute/dashu-extras) repository (separate from the core
-dashu workspace) and depends only on published `dashu-*` crates. It targets a recent
-toolchain (MSRV 1.85, edition 2024), has no third-party dependencies, and requires `std`.
+dashu workspace) and depends on the published core `dashu-*` crates and two sibling crates,
+`dashu-poly` and `dashu-ball`. It targets a recent toolchain (MSRV 1.85, edition 2024),
+declares no third-party dependency of its own, and requires `std`.
 
 ## Status
 
@@ -65,3 +66,6 @@ with the `to_gaussian`/`to_eisenstein` recognition) are complete. Remaining: the
 performance list only (subresultant-style projection chains, cheaper certificate
 fallbacks for high-degree refinement).
 
+## License
+
+Dual-licensed under MIT or Apache-2.0, at your option.

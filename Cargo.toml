@@ -14,8 +14,8 @@ repository = "https://github.com/cmpute/dashu-extras"
 homepage = "https://github.com/cmpute/dashu-extras"
 
 # Local development override: resolve the published `dashu-*` crates against the local checkout
-# at ../dashu. On publish (or when developing against crates.io) remove this section and let
-# `version = "0.5"` resolve from the registry.
+# at ../dashu. Publishing ignores the section — `cargo publish` verifies the packaged crate
+# against the registry — and a consumer of the published crates never sees it.
 [patch.crates-io]
 dashu-base = { path = "../dashu/base" }
 dashu-int = { path = "../dashu/integer" }

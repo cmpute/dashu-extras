@@ -36,12 +36,14 @@ serde = ["dep:serde", "dashu-int/serde"]
 rand = ["dep:rand"]
 
 [dependencies]
-dashu-ball = { path = "../ball", optional = true }
+# The workspace siblings carry their version for publishing: resolved by path while
+# developing, by the registry once published.
+dashu-ball = { path = "../ball", version = "0.1.0", optional = true }
 dashu-base = { version = "0.6", default-features = false, features = ["std"] }
 # 0.6.3 is the `sqrt` release: `minpoly_roots_mod` runs on the modular ring's `sqrt`.
 dashu-int = { version = "0.6.3", default-features = false, features = ["std"] }
-dashu-ntheory = { path = "../ntheory" }
-dashu-poly = { path = "../poly", optional = true }
+dashu-ntheory = { path = "../ntheory", version = "0.1.0" }
+dashu-poly = { path = "../poly", version = "0.1.0", optional = true }
 dashu-ratio = { version = "0.6", default-features = false, features = ["std"] }
 # The `unit_orbit` return shape: up to six coordinate pairs, inline.
 smallvec = { version = "1", default-features = false, features = ["union"] }

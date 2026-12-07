@@ -32,7 +32,9 @@ rand = ["dep:rand"]
 # as below; their [patch.crates-io] entries are already wired in the workspace root.
 
 [dependencies]
-dashu-ball = { path = "../ball" }
+# The workspace siblings carry their version for publishing: resolved by path while
+# developing, by the registry once published.
+dashu-ball = { path = "../ball", version = "0.1.0" }
 dashu-base = { version = "0.6", default-features = false, features = ["std"] }
 # The approximate tier (Stage 17): rounding coefficients. Their [patch.crates-io] entries
 # are wired in the workspace root.
@@ -42,7 +44,7 @@ dashu-int = { version = "0.6", default-features = false, features = ["std"] }
 # The primality behind ℤ factorization's good-prime scan (`is_probable_prime`); a workspace
 # sibling, so it needs no [patch.crates-io] entry. Integer number theory is that crate's:
 # statements about ℤ are never re-derived here.
-dashu-ntheory = { path = "../ntheory" }
+dashu-ntheory = { path = "../ntheory", version = "0.1.0" }
 dashu-ratio = { version = "0.6", default-features = false, features = ["std", "dashu-float"] }
 dashu-macros = { version = "0.6" }
 # third-party deps — see [features]
