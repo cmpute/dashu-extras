@@ -19,7 +19,12 @@
 //!   exponents.
 //! - [`factor_td`] / [`factor_rho`] / [`factor_siqs`] — the same factorization by one engine
 //!   each: trial division alone, Pollard's rho at every split, the self-initializing quadratic
-//!   sieve at every split. `factor` dispatches between rho and the sieve by size.
+//!   sieve at every split. `factor` runs two fixed-budget stages ahead of its size dispatch —
+//!   the Fermat scan for the primes-close cofactors, Pollard's `p − 1` (from 64 bits up) for
+//!   the smooth-`p − 1` ones — and dispatches between rho and the sieve by size.
+//! - [`factor_pm1`] / [`factor_fermat`] — the same factorization with one of those stages at
+//!   every split: Pollard's `p − 1` unbounded by size, the Fermat scan without the `p − 1`
+//!   stage behind it.
 //! - [`squarefree_part`] — the decomposition `n = f²·d₀` with `d₀` squarefree, as `(d₀, f)`.
 //! - [`is_squarefree`] — whether `n` is divisible by no square but 1.
 //!
@@ -73,6 +78,6 @@ mod siqs;
 /// The squarefree decomposition `n = f²·d₀`.
 mod squarefree;
 
-pub use factor::{factor, factor_rho, factor_siqs, factor_td};
+pub use factor::{factor, factor_fermat, factor_pm1, factor_rho, factor_siqs, factor_td};
 pub use primality::is_probable_prime;
 pub use squarefree::{is_squarefree, squarefree_part};

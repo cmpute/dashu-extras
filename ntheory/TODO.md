@@ -34,9 +34,12 @@ Additions to the crate root's free functions:
    `n − 1`, or the elliptic-curve route — its own cost profile. Today the proven region is
    exactly the deterministic Miller–Rabin range, and the verdict above it is BPSW's (no
    composite passing both halves is known).
-7. **Pollard p − 1** — the factoring engine between rho and the sieves: it finds a prime
-   factor `p` whenever `p − 1` is smooth. The plan named it with the heavier engines but it is
-   absent from `PERF.md`'s list; recorded here so it is not lost.
+7. **Pollard p − 1** — landed as `factor_pm1` (2026-12): stage 1 at `B1 = 10 000`, wired
+   into `factor` from the crossover up and offered at every split by the entry itself.
+   Stage 2 (the B₂ difference-of-products sweep) is deferred; **Williams' p + 1** stays with
+   the heavier engines (#10) — one effective shot per discriminant, engaging only the primes
+   where the discriminant is a non-residue, it is ECM's business rather than a standing
+   stage.
 8. **A complete square root modulo a composite modulus** — `factor`, Hensel lifting per
    prime power, then CRT. `dashu-int`'s `sqrt` is best-effort there: complete for a prime
    modulus, an even modulus answered only for 0 and 1. The completion needs the

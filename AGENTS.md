@@ -64,17 +64,23 @@ workspace-wide performance backlog lives in the repo-root `PERF.md`.
   primes below 100, then the `finish` work stack. `factor(&UBig) -> Vec<(UBig, u32)>`: the
   primes ascending with their exponents, `factor(1)` empty, `factor(0)` a documented panic
   (a release build used to loop on it). Each cofactor is certified prime, split by its root
-  when it is a perfect power (`sqrt_rem` for a square, `nth_root` for an odd power), or
-  split by an engine chosen by size: Brent's Pollard-rho (batched gcd 128, the constant
-  drawn from the value-seeded generator) below `SIQS_MIN_BITS` (64 bits, measured on
-  twin-prime semiprimes), the quadratic sieve from there.
+  when it is a perfect power (`sqrt_rem` for a square, `nth_root` for an odd power), then
+  handed through two fixed-budget stages — the Fermat scan (`FERMAT_BUDGET = 1024`: the
+  steps grow as δ²/(8√n), so it takes the primes-close pairs; `factor_fermat` offers it at
+  every split) and, from 64 bits up, Pollard p−1 (`PM1_B1 = 10 000`, stage 1 only, base 2;
+  `factor_pm1` offers it at every split; a gcd coming out as `n` — every prime sharing a
+  smooth `p−1` — makes it stand down) — or split by an engine chosen by size: Brent's
+  Pollard-rho (batched gcd 128, the constant drawn from the value-seeded generator) below
+  `SIQS_MIN_BITS` (64 bits, measured on twin-prime semiprimes), the quadratic sieve from
+  there.
 - **A perfect power must be split before any congruence-of-squares engine:** `X² ≡ Y²
   (mod p^k)` with a unit `Y` forces `X ≡ ±Y (mod p^k)`, so on a prime power the sieve's
   every dependency is a trivial gcd — it would sieve forever. `perfect_odd_power` is that
   guard; keep it ahead of `siqs_split`.
 - `factor_td` / `factor_rho` / `factor_siqs` are the same complete factorization with one
   engine each (`factor_td` trial-divides to the residue's square root: `O(√p)` in the
-  smallest prime factor).
+  smallest prime factor); `factor_pm1` / `factor_fermat` are the same with a fixed-budget
+  stage offered before the size dispatch (and missing cofactors falling through to it).
 - The engines' randomization is `rand` 0.10's `Xoshiro256PlusPlus` — a named portable
   generator, pulled in with no default features (only `rand_core` comes with it; the same
   version line as the `rand` features of `dashu-poly` and `dashu-quadratic`). No generator

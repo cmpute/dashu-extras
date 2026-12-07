@@ -1,10 +1,12 @@
 //! `factor` — the canonical prime factorization, and the engines behind it.
 
-use dashu_base::{BitTest, SquareRootRem};
-use dashu_int::{UBig, Word};
+use std::sync::OnceLock;
+
+use dashu_base::{BitTest, Gcd, SquareRootRem};
+use dashu_int::{UBig, Word, monty::MontgomeryRepr};
 use rand::{Rng, SeedableRng, rngs::Xoshiro256PlusPlus};
 
-use crate::primality::{SMALL_PRIMES, is_probable_prime};
+use crate::primality::{SMALL_PRIMES, is_probable_prime, sieve};
 use crate::rho::pollard_rho_split;
 use crate::siqs::siqs_split;
 
@@ -15,13 +17,29 @@ use crate::siqs::siqs_split;
 /// digits 6 ms against 1 ms.
 const SIQS_MIN_BITS: usize = 64;
 
+/// The fixed budget of the Fermat scan, in steps. Factoring `n = p·q` takes about
+/// `(q − p)² / (8·√n)` steps, so a budget of 1 024 covers every gap up to `90·n^(1/4)` —
+/// about 5 900 at 64 bits and 4·10¹¹ at 128 — while the closest pairs (a gap below
+/// `2.8·n^(1/4)`) need no steps at all. The cost ceiling is the budget itself: about a
+/// thousand multiplications and square roots, a few tens of microseconds however large `n`.
+const FERMAT_BUDGET: usize = 1024;
+
+/// The stage-one bound of the p−1 stage: a prime factor `p` comes off whenever `p − 1` has
+/// no prime factor above 10 000, at any size of `p`. Stage one is `2^lcm(1..=PM1_B1) mod n`
+/// — about `ψ(10⁴)/ln 2 + π(10⁴)` ≈ 15 700 modular multiplications per offered cofactor, a
+/// fraction of the sieve it fronts.
+const PM1_B1: u64 = 10_000;
+
 /// The canonical prime factorization of `n`: the primes ascending, each with its positive
 /// exponent, their product being `n`. `factor(1)` is the empty vector.
 ///
 /// The primes below 100 are divided out first. Each remaining cofactor is certified prime by
-/// [`is_probable_prime`] and split by its root when it is a perfect power; otherwise the
-/// engine is chosen by the cofactor's size — [`factor_siqs`]'s quadratic sieve from 64 bits
-/// (about 20 digits) up, [`factor_rho`]'s Pollard-rho below.
+/// [`is_probable_prime`] and split by its root when it is a perfect power; otherwise two
+/// fixed-budget stages run ahead of the size dispatch — the Fermat scan takes the cofactors
+/// whose primes are close to each other, and (from 64 bits up) Pollard's `p − 1` takes the
+/// ones with a smooth `p − 1` — and whatever survives is split by the engine of its size:
+/// [`factor_siqs`]'s quadratic sieve from 64 bits (about 20 digits) up, [`factor_rho`]'s
+/// Pollard-rho below.
 ///
 /// The result is deterministic: an input always yields the same factorization.
 ///
@@ -47,11 +65,15 @@ pub fn factor(n: &UBig) -> Vec<(UBig, u32)> {
     assert!(!n.is_zero(), "factor: 0 has no prime factorization");
     let (found, rest) = trial_divide(n, Some(97));
     finish(found, rest, |m| {
-        if m.bit_len() >= SIQS_MIN_BITS {
-            siqs_split(m, &mut seeded_from(m))
-        } else {
-            rho_split(m)
+        if let Some(d) = fermat_split(m) {
+            return d;
         }
+        if m.bit_len() >= SIQS_MIN_BITS {
+            if let Some(d) = pm1_split(m) {
+                return d;
+            }
+        }
+        sized_engine(m)
     })
 }
 
@@ -185,6 +207,87 @@ pub fn factor_siqs(n: &UBig) -> Vec<(UBig, u32)> {
     finish(found, rest, |m| siqs_split(m, &mut seeded_from(m)))
 }
 
+/// The canonical prime factorization of `n`, every composite cofactor first offered to
+/// Pollard's `p − 1`: [`factor`]'s pipeline with the p−1 stage at every split (where
+/// [`factor`] stages it only from 64 bits up).
+///
+/// The primes below 100 are divided out first; each remaining cofactor is certified prime by
+/// [`is_probable_prime`], split by its root when it is a perfect power, then offered to the
+/// stage, which raises `2` to `lcm(1..=10 000)` modulo the cofactor: a prime factor `p`
+/// comes off as `gcd(2^M − 1, n)` whenever `p − 1` has no prime factor above 10 000, at any
+/// size of `p`. Whatever the stage misses falls through to the engine of the cofactor's
+/// size — [`factor_rho`]'s Pollard-rho below 64 bits, [`factor_siqs`]'s sieve above.
+///
+/// The stage costs the same whichever way it goes, about 15 700 modular multiplications per
+/// cofactor. On a prime with a random `p − 1` it rarely fires — a `2⁴⁰`-ish factor with
+/// odds of a few percent — but the structured cases are its own: primes built as smooth
+/// multiples, keys out of seeded generators, the grid-shaped `p`s of hand-rolled crypto.
+///
+/// The result is deterministic: an input always yields the same factorization.
+///
+/// # Panics
+///
+/// If `n` is zero, which has no prime factorization.
+///
+/// # Examples
+///
+/// ```
+/// # use dashu_int::UBig;
+/// # use dashu_ntheory::factor_pm1;
+/// // 2 521 − 1 = 2³·3²·5·7 is inside the bound; 10⁹ + 7 − 1 = 2·500 000 003 is not.
+/// assert_eq!(
+///     factor_pm1(&(UBig::from(2521u16) * UBig::from(1_000_000_007u64))),
+///     [(UBig::from(2521u16), 1), (UBig::from(1_000_000_007u64), 1)]
+/// );
+/// ```
+#[must_use]
+#[track_caller]
+pub fn factor_pm1(n: &UBig) -> Vec<(UBig, u32)> {
+    assert!(!n.is_zero(), "factor_pm1: 0 has no prime factorization");
+    let (found, rest) = trial_divide(n, Some(97));
+    finish(found, rest, |m| pm1_split(m).unwrap_or_else(|| sized_engine(m)))
+}
+
+/// The canonical prime factorization of `n`, every composite cofactor first offered to the
+/// Fermat scan: [`factor`]'s pipeline with the scan at every split. The scan takes the
+/// cofactors whose primes are close to each other — the steps it needs grow as
+/// `(q − p)² / (8·√n)`, so its fixed budget of 1 024 covers every gap up to `90·n^(1/4)`
+/// (about 5 900 at 64 bits, 4·10¹¹ at 128) and costs a few tens of microseconds when it
+/// misses. Whatever it misses falls through to the engine of the cofactor's size —
+/// [`factor_rho`]'s Pollard-rho below 64 bits, [`factor_siqs`]'s sieve above. Unlike
+/// [`factor`], no `p − 1` stage stands between the scan and the dispatch.
+///
+/// The result is deterministic: an input always yields the same factorization.
+///
+/// # Panics
+///
+/// If `n` is zero, which has no prime factorization.
+///
+/// # Examples
+///
+/// ```
+/// # use dashu_int::UBig;
+/// # use dashu_ntheory::factor_fermat;
+/// // 4 294 965 839 and 4 294 965 841 are twin primes: the scan splits their product on
+/// // its first step.
+/// assert_eq!(
+///     factor_fermat(&(UBig::from(4_294_965_839u64) * UBig::from(4_294_965_841u64))),
+///     [
+///         (UBig::from(4_294_965_839u64), 1),
+///         (UBig::from(4_294_965_841u64), 1)
+///     ]
+/// );
+/// ```
+#[must_use]
+#[track_caller]
+pub fn factor_fermat(n: &UBig) -> Vec<(UBig, u32)> {
+    assert!(!n.is_zero(), "factor_fermat: 0 has no prime factorization");
+    let (found, rest) = trial_divide(n, Some(97));
+    finish(found, rest, |m| {
+        fermat_split(m).unwrap_or_else(|| sized_engine(m))
+    })
+}
+
 /// The generator behind the deterministic entry points: seeded from the cofactor itself, so
 /// that the same value always meets the same rho constants and the same polynomial groups.
 fn seeded_from(m: &UBig) -> Xoshiro256PlusPlus {
@@ -202,6 +305,76 @@ pub(crate) fn rho_split(n: &UBig) -> UBig {
             return d;
         }
     }
+}
+
+/// The engine of the cofactor's size: the sieve from [`SIQS_MIN_BITS`] up, rho below — the
+/// dispatch behind [`factor`], and the fallback the fixed-budget stages hand their misses
+/// to.
+fn sized_engine(m: &UBig) -> UBig {
+    if m.bit_len() >= SIQS_MIN_BITS {
+        siqs_split(m, &mut seeded_from(m))
+    } else {
+        rho_split(m)
+    }
+}
+
+/// The Fermat scan: the factors of `n = a² − b²` for `a` ascending from `⌈√n⌉`. The steps a
+/// split needs grow as `(q − p)² / (8·√n)` — the close pairs it exists for take none at all
+/// (`⌈√n⌉ = (p + q)/2` already), and [`FERMAT_BUDGET`] bounds the far ones.
+fn fermat_split(n: &UBig) -> Option<UBig> {
+    // `finish` splits the perfect squares off first, so the ceiling is strict and `a² − n`
+    // never goes negative.
+    let (root, rem) = n.sqrt_rem();
+    debug_assert!(!rem.is_zero(), "a perfect square is split by its root first");
+    let mut a = root + 1u8;
+    for _ in 0..FERMAT_BUDGET {
+        let (b, rem) = (&a * &a - n).sqrt_rem();
+        if rem.is_zero() {
+            let d = &a - &b; // n = d·(a + b), and d ≥ 2 unless the trivial 1·n at a = (n+1)/2
+            if !d.is_one() {
+                return Some(d);
+            }
+        }
+        a += 1u8;
+    }
+    None
+}
+
+/// The p−1 stage: `2` raised to `lcm(1..=PM1_B1)` modulo `n`, then the gcd. A prime factor
+/// `p` with `p − 1` dividing the exponent comes off directly; one whose `p − 1` does not is
+/// invisible to it. The gcd coming out as `n` — every prime of `n` sharing a smooth `p − 1`
+/// — makes the stage stand down for the sieve.
+fn pm1_split(n: &UBig) -> Option<UBig> {
+    debug_assert!(n % 2u8 == 1 && n > &UBig::from(97u16 * 97));
+    let ring = MontgomeryRepr::new(n.clone());
+    let mut a = ring.reduce(2u8);
+    for q in pm1_primes() {
+        // The prime powers of `q` up to the bound are what `lcm(1..=PM1_B1)` carries.
+        let mut qp = *q;
+        while let Some(next) = qp.checked_mul(*q) {
+            if next > PM1_B1 {
+                break;
+            }
+            qp = next;
+        }
+        a = a.pow(&UBig::from(qp));
+    }
+    // `2` is a unit of the odd `n`, so the residue is never zero and the subtraction of one
+    // stays in range; a residue of one leaves gcd(0, n) = n — the stand-down above.
+    let g = Gcd::gcd(&(a.residue() - UBig::ONE), n);
+    (g > UBig::ONE && g < *n).then_some(g)
+}
+
+/// The primes up to [`PM1_B1`], sieved once and shared by every call.
+fn pm1_primes() -> &'static [u64] {
+    static PRIMES: OnceLock<Vec<u64>> = OnceLock::new();
+    PRIMES.get_or_init(|| {
+        let flags = sieve(PM1_B1 as usize);
+        (2..=PM1_B1 as usize)
+            .filter(|&v| flags[v])
+            .map(|v| v as u64)
+            .collect()
+    })
 }
 
 /// Trial division: the primes below 100, then the odd numbers from 101 — each divided out
@@ -319,7 +492,7 @@ fn finish(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::primality::tests::prime_near;
+    use crate::primality::tests::{prime_near, prime_near_big};
 
     /// The deterministic test vehicle: the crate's own generator, from a seed.
     fn stream(seed: u64) -> impl FnMut() -> u64 {
@@ -584,7 +757,10 @@ mod tests {
         assert_eq!(factor_siqs(&UBig::from(3u8).pow(9)), [(UBig::from(3u8), 9)]);
     }
 
-    /// The size dispatch: from `SIQS_MIN_BITS` a cofactor goes to the sieve, below it to rho.
+    /// The size dispatch: from `SIQS_MIN_BITS` a cofactor goes to the sieve, below it to
+    /// rho. The fixed-budget stages stand ahead of it — the Fermat scan takes the close
+    /// pairs at either size — so the dispatch is pinned on pairs a 2× gap wide, beyond the
+    /// scan's budget.
     #[test]
     fn factor_dispatches_by_size() {
         let twins = |v: u64| {
@@ -592,23 +768,169 @@ mod tests {
             let q = prime_near(u64::try_from(&p).expect("a small prime") + 2);
             &p * &q
         };
-        let large = twins(1u64 << 52);
+        let apart = |v: u64, w: u64| {
+            let p = prime_near(v);
+            let q = prime_near(w);
+            &p * &q
+        };
+        let large = apart(1u64 << 52, 1u64 << 53);
         assert!(large.bit_len() >= SIQS_MIN_BITS, "{} bits", large.bit_len());
         assert_eq!(factor(&large), factor_siqs(&large));
-        let small = twins(1u64 << 30);
+        let small = apart(1u64 << 30, 1u64 << 31);
         assert!(small.bit_len() < SIQS_MIN_BITS, "{} bits", small.bit_len());
         assert_eq!(factor(&small), factor_rho(&small));
-        // At the crossover itself: twins just above 2³² give 64 or 65 bits, just below 2³¹
-        // give 62 or 63.
+        // The scan takes the close pairs at the crossover itself and across it — twins just
+        // above 2³² give 64 or 65 bits, just below 2³¹ give 62 or 63.
         let at = twins(1u64 << 32);
         assert!(at.bit_len() >= SIQS_MIN_BITS, "{} bits", at.bit_len());
+        assert_eq!(factor(&at), factor_fermat(&at));
         let under = twins(1u64 << 31);
         assert!(under.bit_len() < SIQS_MIN_BITS, "{} bits", under.bit_len());
+        assert_eq!(factor(&under), factor_fermat(&under));
     }
 
     #[test]
     #[should_panic(expected = "0 has no prime factorization")]
     fn factor_siqs_zero_panics() {
         drop(factor_siqs(&UBig::from(0u8)));
+    }
+
+    /// The Fermat scan: twins are its step-zero case, a δ = 2¹⁶ pair is inside the budget,
+    /// and a 2× gap at word size is beyond it. Every hit divides its `n`.
+    #[test]
+    fn fermat_scan_takes_the_close_pairs() {
+        let near_pair = |gap: u64| {
+            let p = prime_near(1u64 << 31);
+            let q = prime_near(u64::try_from(&p).expect("a small prime") + gap);
+            &p * &q
+        };
+        let n = near_pair(2);
+        let d = fermat_split(&n).expect("twins split on the first step");
+        assert!((&n % &d).is_zero() && d > UBig::ONE && d < n);
+
+        // δ = 2¹⁶: about 2³²/(8·2³¹·⁵) < 1 steps of expectation, one or two of budget.
+        let n = near_pair(1 << 16);
+        let d = fermat_split(&n).expect("a δ = 2¹⁶ pair is inside the budget");
+        assert!((&n % &d).is_zero() && d > UBig::ONE && d < n);
+
+        // The far pair: δ²/(8·√n) ≈ 9·10⁶ steps, far past the budget.
+        let p = prime_near(10u64.pow(8));
+        let q = prime_near(2 * 10u64.pow(8));
+        assert_eq!(fermat_split(&(&p * &q)), None);
+
+        // The same at 128 bits, where the covered gap is 4·10¹¹: δ = 2¹⁶ is nothing.
+        let p = prime_near_big(&(UBig::from(1u8) << 63));
+        let q = prime_near_big(&(&p + (UBig::from(1u8) << 16)));
+        let n = &p * &q;
+        let d = fermat_split(&n).expect("the covered gap grows with n^(1/4)");
+        assert!((&n % &d).is_zero() && d > UBig::ONE && d < n);
+    }
+
+    /// A prime `k·m + 1` whose `p − 1` = `k·m` is 97-smooth — the p−1 stage's own case at
+    /// any size.
+    fn smooth_prime(m: u64) -> u64 {
+        let smooth = |mut k: u64| {
+            for &p in &SMALL_PRIMES {
+                while k % p == 0 {
+                    k /= p;
+                }
+            }
+            k == 1
+        };
+        (1u64..)
+            .map(|k| k * m + 1)
+            .find(|&v| smooth(v - 1) && is_probable_prime(&UBig::from(v)))
+            .expect("some smooth multiple of m plus one is prime")
+    }
+
+    #[test]
+    fn pm1_splits_smooth_minus_one() {
+        // 2521 − 1 = 2³·3²·5·7 is inside the bound; 10⁹ + 7 − 1 = 2·500 000 003 carries a
+        // prime factor past it, so the multiplicative order of 2 cannot divide the exponent
+        // and the stage takes the first prime and leaves the second alone.
+        let p = UBig::from(2521u16);
+        let q = UBig::from(1_000_000_007u64);
+        assert_eq!(pm1_split(&(&p * &q)), Some(p));
+
+        // Two smooth primes at once: every order divides the exponent, the gcd comes out as
+        // n and the stage stands down.
+        let p2 = UBig::from(smooth_prime(840)); // 2 521 again — the least smooth k is 3
+        let p3 = UBig::from(smooth_prime(2310));
+        assert_eq!(pm1_split(&(&p2 * &p3)), None);
+    }
+
+    /// `factor_pm1` is `factor` with the p−1 stage at every split: the two agree on the
+    /// shaped composites, on seeded semiprimes (smooth and not), and the run is
+    /// bit-identical twice.
+    #[test]
+    fn factor_pm1_matches_factor() {
+        let mut next = stream(0x50_4D_30_31);
+        let mut cases = vec![
+            UBig::from(2521u16) * UBig::from(1_000_000_007u64),
+            UBig::from(smooth_prime(2310)) * UBig::from(999_999_937u64),
+        ];
+        for _ in 0..6 {
+            cases.push(
+                prime_near(10u64.pow(8) + next() % 900_000_000)
+                    * prime_near(10u64.pow(8) + next() % 900_000_000),
+            );
+        }
+        for n in &cases {
+            let f1 = factor_pm1(n);
+            assert_eq!(f1, factor_pm1(n), "not deterministic for n = {n}");
+            assert_eq!(f1, factor(n), "n = {n}");
+            check(n, &f1);
+        }
+        assert!(factor_pm1(&UBig::from(1u8)).is_empty());
+        assert_eq!(factor_pm1(&UBig::from(97u8)), vec![(UBig::from(97u8), 1)]);
+    }
+
+    /// `factor_fermat` is `factor` with the scan at every split: close pairs come off the
+    /// scan at any size, the far ones fall through, and the run is bit-identical twice.
+    #[test]
+    fn factor_fermat_matches_factor() {
+        let twins = |v: u64| {
+            let p = prime_near(v);
+            let q = prime_near(u64::try_from(&p).expect("a small prime") + 2);
+            &p * &q
+        };
+        let mut next = stream(0x46_45_52_4D);
+        let mut cases = vec![
+            twins(1u64 << 32),
+            twins(1u64 << 52), // 104 or 105 bits — the scan's own, past the crossover
+        ];
+        for _ in 0..4 {
+            cases.push(
+                prime_near(10u64.pow(8) + next() % 900_000_000)
+                    * prime_near(10u64.pow(8) + next() % 900_000_000),
+            );
+        }
+        for n in &cases {
+            let f1 = factor_fermat(n);
+            assert_eq!(f1, factor_fermat(n), "not deterministic for n = {n}");
+            assert_eq!(f1, factor(n), "n = {n}");
+            check(n, &f1);
+        }
+        assert!(factor_fermat(&UBig::from(1u8)).is_empty());
+        assert_eq!(
+            factor_fermat(&UBig::from(97u8)),
+            vec![(UBig::from(97u8), 1)]
+        );
+        assert_eq!(
+            factor_fermat(&(UBig::from(1u8) << 20)),
+            vec![(UBig::from(2u8), 20)]
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "0 has no prime factorization")]
+    fn factor_pm1_zero_panics() {
+        drop(factor_pm1(&UBig::from(0u8)));
+    }
+
+    #[test]
+    #[should_panic(expected = "0 has no prime factorization")]
+    fn factor_fermat_zero_panics() {
+        drop(factor_fermat(&UBig::from(0u8)));
     }
 }
