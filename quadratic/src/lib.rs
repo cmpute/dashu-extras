@@ -15,11 +15,14 @@
 //! Mixed irrational fields panic ("one value, one field" — the `dashu-int` ring-identity
 //! precedent); the order is still total across fields, by exact bracket refinement. Outputs
 //! are sector-canonical everywhere (`factor()` sorts by (norm, coords)); the power method
-//! takes `usize` (`powi`) — a negative power goes through `recip` first.
+//! takes `usize` (`powi`) — a negative power goes through `recip` first. On the forms
+//! module the same rule reads: mixed discriminants panic in
+//! [`QuadraticForm::compose`], and structural equality there is class equality.
 //!
 //! # Status
 //!
-//! **v1 and Phase 2 are both complete** (2026-10). What this crate ships: the
+//! **v1, Phase 2 and Phase 3 (the forms) are all complete** (2026-10, 2026-10, 2026-12).
+//! What this crate ships: the
 //! [`QuadraticSurd`] family with canonical forms, exact total order and field
 //! structure; [`ComplexQuadraticSurd`] — the `d < 0` fields over the same shared
 //! kernels, ℚ(i) as the `d = −1` slice, all five integer rings embedded;
@@ -28,7 +31,11 @@
 //! **complete family of five norm-Euclidean rings** ([`GaussianInt`], [`EisensteinInt`],
 //! [`SqrtNeg2Int`], [`Tau7Int`], [`Tau11Int`]) over one sealed base trait, with
 //! `xgcd`, algebraic-integer predicates, ring primality and **canonical
-//! factorization** (on `dashu-ntheory`'s primality and factoring); the
+//! factorization** (on `dashu-ntheory`'s primality and factoring); the **binary
+//! quadratic forms** of negative discriminant ([`QuadraticForm`] and
+//! [`reduced_forms`] — reduction, Dirichlet composition and the class group of the
+//! imaginary quadratic order, whose class-number-1 discriminants are exactly those
+//! five rings); the
 //! `poly`/`ball`/`serde`/`rand` integrations; the `dashu-algebraic`
 //! conversions (that crate's `quadratic` feature, Stages Q and R — both directions,
 //! real and complex, the full degree-2 correspondence); the python fuzz oracle
@@ -56,6 +63,9 @@ mod convert;
 mod csurd;
 /// `Display` for the crate's types.
 mod fmt;
+/// Binary quadratic forms of negative discriminant — reduction, Dirichlet composition,
+/// and the class group of the imaginary quadratic order.
+mod forms;
 /// The arithmetic kernels shared by the two surd types (crate-internal).
 mod kernel;
 /// Operator overloads (`Neg`/`Add`/`Sub`/`Mul`/`Div` over the ref/value matrix).
@@ -76,6 +86,7 @@ pub mod third_party;
 pub use bases::{Eisenstein, Gaussian, SqrtNeg2, Tau7, Tau11};
 pub use cf::{Convergents, ParseContinuedFractionError, PeriodicContinuedFraction};
 pub use csurd::{ComplexQuadraticSurd, ParseComplexSurdError};
+pub use forms::{QuadraticForm, reduced_forms};
 pub use pell::{pell_fundamental, pell_negative};
 pub use quad_int::{ParseQuadraticIntegerError, QuadraticInteger};
 pub use surd::QuadraticSurd;

@@ -28,9 +28,11 @@ fn dashu_fuzz(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<quadratic_py::PyQuadraticSurd>()?;
     m.add_class::<quadratic_py::PyGaussianInt>()?;
     m.add_class::<quadratic_py::PyComplexSurd>()?;
+    m.add_class::<quadratic_py::PyQuadraticForm>()?;
     m.add_function(pyo3::wrap_pyfunction!(quadratic_py::parse_cf, m)?)?;
     m.add_function(pyo3::wrap_pyfunction!(quadratic_py::gaussian_factor, m)?)?;
     m.add_function(pyo3::wrap_pyfunction!(quadratic_py::surd_field_of, m)?)?;
+    m.add_function(pyo3::wrap_pyfunction!(quadratic_py::forms_reduced, m)?)?;
     m.add_function(pyo3::wrap_pyfunction!(ntheory_py::is_probable_prime, m)?)?;
     m.add_function(pyo3::wrap_pyfunction!(ntheory_py::factor, m)?)?;
     m.add_function(pyo3::wrap_pyfunction!(ntheory_py::factor_td, m)?)?;

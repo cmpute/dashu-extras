@@ -7,6 +7,7 @@
 
 use crate::bases::QuadraticBase;
 use crate::cf::PeriodicContinuedFraction;
+use crate::forms::QuadraticForm;
 use crate::quad_int::QuadraticInteger;
 use crate::surd::QuadraticSurd;
 use core::fmt::{Display, Formatter};
@@ -59,6 +60,46 @@ pub(crate) fn render_surd_parts(
 impl core::fmt::Display for QuadraticSurd {
     fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
         render_surd_parts(f, &self.p, &self.q, &self.d, &self.r)
+    }
+}
+
+impl core::fmt::Display for QuadraticForm {
+    /// The polynomial in `x`, `y`, the `dashu-poly` term conventions: omitted `±1`
+    /// coefficients, `*` between coefficient and indeterminates, the sign carried
+    /// inside the coefficient — `x^2 + x*y + 6*y^2`, `2*x^2 - x*y + 3*y^2`.
+    fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
+        let mut first = true;
+        for (coeff, body) in [(&self.a, "x^2"), (&self.b, "x*y"), (&self.c, "y^2")] {
+            if coeff.is_zero() {
+                continue;
+            }
+            let s = coeff.to_string();
+            let stripped = s.strip_prefix('-');
+            let negative = stripped.is_some_and(|mag| (-coeff.clone()).to_string() == mag);
+            let mag = if negative {
+                stripped.expect("checked above")
+            } else {
+                s.as_str()
+            };
+            let body = if mag == "1" {
+                body.to_string()
+            } else {
+                format!("{mag}*{body}")
+            };
+            match (first, negative) {
+                (true, false) => f.write_str(&body)?,
+                (true, true) => write!(f, "-{body}")?,
+                (false, negative) => write!(f, " {} {body}", if negative { '-' } else { '+' })?,
+            }
+            first = false;
+        }
+        if first {
+            // Unreachable on a reduced form (`a` and `c` are positive); kept as the
+            // total-function backstop, like `Poly`'s renderer.
+            f.write_str("0")
+        } else {
+            Ok(())
+        }
     }
 }
 

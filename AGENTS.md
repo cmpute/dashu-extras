@@ -9,11 +9,14 @@ build-out, Phase 2 `ComplexAlgebraic`, stage Q and stage R (the `dashu-quadratic
 conversions, feature `quadratic`) are all complete) and `dashu-quadratic` (quadratic surds,
 the five norm-Euclidean imaginary integer rings, periodic continued fractions — v1 and
 Phase 2 both complete: `ComplexQuadraticSurd`, the algebraic-integer predicates, `xgcd`,
-canonical `factor()`, `serde`/`rand`). A crate under active construction keeps its design &
+canonical `factor()`, `serde`/`rand`; Phase 3 also complete (2026-12): the binary
+quadratic forms of negative discriminant — `QuadraticForm`, `reduced_forms`, the
+Dirichlet class group, issue #1). A crate under active construction keeps its design &
 stage roadmap in a `PLAN.md` next to its sources — check it before starting work; every
 closed plan is removed with its final stage (`dashu-ball`'s with Phase 1 and `dashu-poly`'s
 with its full roadmap, both 2026-09; `dashu-algebraic`'s with stage Q and `dashu-quadratic`'s v1
-Final + Phase-2 P8, all 2026-10; `dashu-ntheory`'s with its Final stage, 2026-12) — the
+Final + Phase-2 P8, all 2026-10; `dashu-ntheory`'s with its Final stage and
+`dashu-quadratic`'s Phase 3, both 2026-12) — the
 records live in git history. What a closed plan still left open is kept in a `TODO.md` next to
 the sources (`ntheory/TODO.md`: the unscheduled surface and algorithm candidates, and the
 boundaries that are settled rather than deferred — check it before adding to that crate). The
@@ -157,6 +160,20 @@ workspace-wide performance backlog lives in the repo-root `PERF.md`.
   ℚ-divisibility test too (Gauss's lemma).
 
 ## dashu-quadratic specifics
+- Binary quadratic forms of negative discriminant (Phase 3, issue #1): `QuadraticForm` is
+  always the reduced, primitive, positive-definite representative `−a < b ≤ a ≤ c` with
+  `b ≥ 0` on `a = c` and the discriminant stored — structural `Eq` is class equality;
+  `new` reduces (and refuses non-positive-definite input, no orientation negation);
+  composition is Dirichlet through `dashu_base::ExtendedGcd` on reduced representatives
+  (any Bézout solution composes to the same class); powers are the crate's `powi(usize)`.
+  `IBig` coefficients; the `Θ(|d|)` enumeration of `reduced_forms` pins `|d|` into `u64`
+  and panics beyond. The verification anchors on PARI/GP-pinned tables
+  (`tests/data/`, regenerated deliberately by `tests/data/forms_fixtures.gp` — every
+  class number `|d| ≤ 1000` and fundamental `|d| < 10⁴`, and full ordered-pair
+  composition tables) plus the `(a, c)` second enumeration path, seeded `SL₂(ℤ)`
+  reduction perturbations, group laws over every discriminant `|d| ≤ 500`, and the
+  Hermite-style ideal product as `compose`'s second opinion. The five norm-Euclidean
+  rings are this theory's class-number-1 discriminants.
 - `QuadraticSurd` is the canonical integer quadruple `(p, q, d, r)`: `r > 0`, three-way
   primitive, squarefree `d > 1` unless `q = 0` (then the rational canonical `d = 1`) —
   equality is structural. The parts are divided by their gcd through `dashu-int`'s exact
