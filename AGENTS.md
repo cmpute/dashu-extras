@@ -9,7 +9,8 @@ build-out, Phase 2 `ComplexAlgebraic`, stage Q and stage R (the `dashu-quadratic
 conversions, feature `quadratic`) are all complete) and `dashu-quadratic` (quadratic surds,
 the five norm-Euclidean imaginary integer rings, periodic continued fractions — v1 and
 Phase 2 both complete: `ComplexQuadraticSurd`, the algebraic-integer predicates, `xgcd`,
-canonical `factor()`, `serde`/`rand`). A crate under active construction keeps its design &
+canonical `factor()`, `serde`/`rand`; Phase 3 — binary quadratic forms of negative
+discriminant, issue #1 — under construction, PLAN.md next to the sources). A crate under active construction keeps its design &
 stage roadmap in a `PLAN.md` next to its sources — check it before starting work; every
 closed plan is removed with its final stage (`dashu-ball`'s with Phase 1 and `dashu-poly`'s
 with its full roadmap, both 2026-09; `dashu-algebraic`'s with stage Q and `dashu-quadratic`'s v1
@@ -157,6 +158,16 @@ workspace-wide performance backlog lives in the repo-root `PERF.md`.
   ℚ-divisibility test too (Gauss's lemma).
 
 ## dashu-quadratic specifics
+- **Phase 3 (binary quadratic forms, issue #1) is under construction** — its design & stage
+  plan lives in `quadratic/PLAN.md`, check it before working on this crate: `QuadraticForm`
+  is always the reduced, primitive, positive-definite representative `−a < b ≤ a ≤ c` with
+  `b ≥ 0` on `a = c` and the discriminant stored — structural `Eq` is class equality;
+  `new` reduces (and refuses non-positive-definite input, no orientation negation);
+  composition is Dirichlet through `dashu_base::ExtendedGcd` on reduced representatives;
+  powers are the crate's `powi(usize)`. `IBig` coefficients; the `Θ(|d|)` enumeration of
+  `reduced_forms` pins `|d|` into `u64` and panics beyond. Stages F1 (type, reduction,
+  enumeration) → F2 (`compose`/`inverse`/`powi`) → F3 (Display/serde/fuzz + close-out,
+  plan removed with it).
 - `QuadraticSurd` is the canonical integer quadruple `(p, q, d, r)`: `r > 0`, three-way
   primitive, squarefree `d > 1` unless `q = 0` (then the rational canonical `d = 1`) —
   equality is structural. The parts are divided by their gcd through `dashu-int`'s exact

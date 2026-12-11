@@ -17,7 +17,7 @@ parameters and value-derived seeds, bit-identical across runs.
 | [`dashu-ball`](ball) | Ball (interval) arithmetic: rigorous `[mid ± rad]` enclosures of real and complex values, with outward-rounded arithmetic and transcendental functions. |
 | [`dashu-ntheory`](ntheory) | The statements about ℤ: primality testing (proven through 64 bits, BPSW beyond), integer factorization (trial division, Pollard's rho, a self-initializing quadratic sieve), and the squarefree part. |
 | [`dashu-poly`](poly) | Dense univariate polynomials over a hierarchy of coefficient algebras — integers, rationals, ℤ/n, the approximate tier: arithmetic, GCD, factorization over 𝔽_p and ℤ, real-root isolation. |
-| [`dashu-quadratic`](quadratic) | Real quadratic surds, the five norm-Euclidean imaginary integer rings (Gaussian, Eisenstein, …), and exact periodic continued fractions. |
+| [`dashu-quadratic`](quadratic) | Real quadratic surds, the five norm-Euclidean imaginary integer rings (Gaussian, Eisenstein, …), binary quadratic forms of negative discriminant (the imaginary class groups), and exact periodic continued fractions. |
 | [`dashu-algebraic`](algebraic) | Exact real and complex algebraic numbers: minimal polynomials, isolating intervals and rectangles, exact comparison and arithmetic. |
 
 Each crate's README has the status of its surface and a worked example. The dependency

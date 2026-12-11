@@ -14,10 +14,38 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::bases::QuadraticBase;
 use crate::cf::PeriodicContinuedFraction;
 use crate::csurd::ComplexQuadraticSurd;
+use crate::forms::QuadraticForm;
 use crate::quad_int::QuadraticInteger;
 use crate::surd::QuadraticSurd;
-use dashu_base::Sign;
+use dashu_base::{Gcd, Sign};
 use dashu_int::IBig;
+
+impl Serialize for QuadraticForm {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let (a, b, c) = self.to_parts();
+        (a, b, c).serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for QuadraticForm {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let (a, b, c): (IBig, IBig, IBig) = Deserialize::deserialize(deserializer)?;
+        // The constructor's panics, error-shaped: positive definite and primitive (the
+        // discriminant is derived, and reduction re-runs on the way in).
+        let d = &b * &b - ((&a * &c) << 2usize);
+        if a.sign() != Sign::Positive || d.sign() != Sign::Negative {
+            return Err(D::Error::custom(
+                "QuadraticForm: the form must be positive definite",
+            ));
+        }
+        if !IBig::from(Gcd::gcd(Gcd::gcd(&a, &b), &c)).is_one() {
+            return Err(D::Error::custom(
+                "QuadraticForm: the form must be primitive",
+            ));
+        }
+        Ok(QuadraticForm::new(a, b, c))
+    }
+}
 
 impl Serialize for QuadraticSurd {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -161,6 +189,16 @@ mod tests {
             serde_json::from_str::<PeriodicContinuedFraction>(&j).unwrap(),
             cf
         );
+        // The binary quadratic forms: the reduced triple round-trips.
+        let forms = [QuadraticForm::principal(-23), QuadraticForm::new(13, 9, 2)];
+        for f in &forms {
+            let j = serde_json::to_string(f).unwrap();
+            assert_eq!(
+                serde_json::from_str::<QuadraticForm>(&j).unwrap(),
+                *f,
+                "{j}"
+            );
+        }
     }
 
     /// Deserialization canonicalizes (a non-canonical payload is its *value*) and
@@ -191,5 +229,12 @@ mod tests {
         // The empty prefix is malformed; the bare a₀ prefix is fine.
         assert!(serde_json::from_str::<PeriodicContinuedFraction>("[[], []]").is_err());
         assert!(serde_json::from_str::<PeriodicContinuedFraction>("[[\"0\"], []]").is_ok());
+        // The forms: an unreduced payload comes back reduced (construction is reduction);
+        // the malformed shapes — indefinite, negative-leading, non-primitive — are errors.
+        let f: QuadraticForm = serde_json::from_str("[\"13\", \"9\", \"2\"]").unwrap();
+        assert_eq!(f.to_parts(), (&ibig!(2), &ibig!(-1), &ibig!(3)));
+        assert!(serde_json::from_str::<QuadraticForm>("[\"1\", \"2\", \"1\"]").is_err());
+        assert!(serde_json::from_str::<QuadraticForm>("[\"-2\", \"1\", \"3\"]").is_err());
+        assert!(serde_json::from_str::<QuadraticForm>("[\"2\", \"0\", \"2\"]").is_err());
     }
 }

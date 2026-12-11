@@ -10,7 +10,8 @@
 
 use dashu_int::IBig;
 use dashu_quadratic::{
-    ComplexQuadraticSurd, GaussianInt, PeriodicContinuedFraction, QuadraticSurd,
+    ComplexQuadraticSurd, GaussianInt, PeriodicContinuedFraction, QuadraticForm, QuadraticSurd,
+    reduced_forms,
 };
 use pyo3::IntoPyObjectExt;
 use pyo3::prelude::*;
@@ -297,4 +298,102 @@ pub fn parse_cf(s: &str) -> PyResult<PyQuadraticSurd> {
                 pyo3::exceptions::PyValueError::new_err(e.to_string())
             })?;
     Ok(PyQuadraticSurd(frac.to_surd()))
+}
+
+#[pyclass(name = "QuadraticForm", from_py_object)]
+#[derive(Clone)]
+pub struct PyQuadraticForm(pub QuadraticForm);
+
+#[pymethods]
+impl PyQuadraticForm {
+    /// The form `(a, b, c)`, reduced exactly as the crate does. Panics on
+    /// non-positive-definite or non-primitive triples — the fuzz corpus never
+    /// generates them.
+    #[staticmethod]
+    fn from_parts(
+        a: &Bound<'_, pyo3::types::PyAny>,
+        b: &Bound<'_, pyo3::types::PyAny>,
+        c: &Bound<'_, pyo3::types::PyAny>,
+    ) -> PyResult<Self> {
+        Ok(PyQuadraticForm(QuadraticForm::new(
+            parse_to_ibig(a)?,
+            parse_to_ibig(b)?,
+            parse_to_ibig(c)?,
+        )))
+    }
+
+    /// The reduced triple `(a, b, c)` as Python ints.
+    fn to_parts(&self, py: Python<'_>) -> PyResult<pyo3::Py<pyo3::types::PyAny>> {
+        let part =
+            |x: &IBig, py: Python<'_>| convert_from_ibig(x, py).and_then(|b| b.into_py_any(py));
+        let (a, b, c) = self.0.to_parts();
+        (part(a, py)?, part(b, py)?, part(c, py)?).into_py_any(py)
+    }
+
+    /// The discriminant as a Python int.
+    fn discriminant(&self, py: Python<'_>) -> PyResult<pyo3::Py<pyo3::types::PyAny>> {
+        convert_from_ibig(self.0.discriminant(), py)?.into_py_any(py)
+    }
+
+    /// Dirichlet composition — the class-group law (panics across discriminants).
+    fn compose(&self, other: &Self) -> Self {
+        PyQuadraticForm(self.0.compose(&other.0))
+    }
+
+    /// The class inverse.
+    fn inverse(&self) -> Self {
+        PyQuadraticForm(self.0.inverse())
+    }
+
+    /// The `n`-th class power.
+    fn powi(&self, n: usize) -> Self {
+        PyQuadraticForm(self.0.powi(n))
+    }
+
+    /// The principal form of the discriminant (the class-group identity).
+    #[staticmethod]
+    fn principal(d: &Bound<'_, pyo3::types::PyAny>) -> PyResult<Self> {
+        Ok(PyQuadraticForm(QuadraticForm::principal(parse_to_ibig(d)?)))
+    }
+
+    fn is_principal(&self) -> bool {
+        self.0.is_principal()
+    }
+
+    /// Structural equality is class equality (both sides reduced).
+    fn __eq__(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+
+    fn __repr__(&self) -> String {
+        format!("QuadraticForm({})", self.0)
+    }
+
+    fn __str__(&self) -> String {
+        self.0.to_string()
+    }
+}
+
+/// The primitive reduced forms of the negative discriminant `d` as `[(a, b, c), …]`,
+/// ascending by `(a, b)` — Python cross-checks the class numbers against its own
+/// enumeration.
+#[pyfunction]
+pub fn forms_reduced(
+    py: Python<'_>,
+    d: &Bound<'_, pyo3::types::PyAny>,
+) -> PyResult<pyo3::Py<pyo3::types::PyAny>> {
+    let forms = reduced_forms(parse_to_ibig(d)?);
+    let triples: Vec<pyo3::Py<pyo3::types::PyAny>> = forms
+        .iter()
+        .map(|f| {
+            let (a, b, c) = f.to_parts();
+            (
+                convert_from_ibig(a, py)?.into_py_any(py)?,
+                convert_from_ibig(b, py)?.into_py_any(py)?,
+                convert_from_ibig(c, py)?.into_py_any(py)?,
+            )
+                .into_py_any(py)
+        })
+        .collect::<PyResult<_>>()?;
+    triples.into_py_any(py)
 }
