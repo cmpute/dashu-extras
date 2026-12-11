@@ -21,7 +21,8 @@
 //!
 //! # Status
 //!
-//! **v1 and Phase 2 are both complete** (2026-10). What this crate ships: the
+//! **v1, Phase 2 and Phase 3 (the forms) are all complete** (2026-10, 2026-10, 2026-12).
+//! What this crate ships: the
 //! [`QuadraticSurd`] family with canonical forms, exact total order and field
 //! structure; [`ComplexQuadraticSurd`] — the `d < 0` fields over the same shared
 //! kernels, ℚ(i) as the `d = −1` slice, all five integer rings embedded;

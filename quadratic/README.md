@@ -20,7 +20,8 @@ default. It targets a recent toolchain (MSRV 1.85, edition 2024) and requires `s
 
 ## Status
 
-**v1 and Phase 2 are both complete** (2026-10). What this crate ships:
+**v1, Phase 2 and Phase 3 (the forms) are all complete** (2026-10, 2026-10, 2026-12).
+What this crate ships:
 `QuadraticSurd` (canonical exact real quadratic arithmetic, total order, in-field
 square roots), `ComplexQuadraticSurd` (the `d < 0` fields, ℚ(i) included),
 `PeriodicContinuedFraction` with convergents, Pell's equation, the **complete family
