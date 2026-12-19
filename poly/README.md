@@ -25,7 +25,10 @@ normalization invariant, the full exact layer — arithmetic, pseudo-division, f
 GCD/resultant/discriminant, squarefree — factorization over prime fields (Cantor–Zassenhaus)
 and over ℤ (Hensel lifting + recombination), `PolyInCtx`/`ModPoly` over ℤ/n, the certified
 prime-field surface `FpRing`/`FpPoly` (infallible division, gcd and factorization once the
-modulus has passed `is_probable_prime`), Sturm sequences
+modulus has passed `is_probable_prime`), the 𝔽_p primitives behind radical root-taking
+(`nth_root` by Adleman–Manders–Miller, the quadratic extension `𝔽_p²`), and root finding
+under the splits-completely contract (`roots_split`/`root_split`: radicals in degrees 2–4,
+random splitting above, every answer verified against the polynomial), Sturm sequences
 and real-root isolation with exact comparison, ball-arithmetic integration (validated
 evaluation and refinement — the engine the `dashu-algebraic` crate builds on), and the
 approximate tier with complex root finding. The remaining performance backlog (HGCD,

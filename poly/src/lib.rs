@@ -26,6 +26,10 @@
 //! `FpRing`/`FpPoly`, the certified prime-field surface — the modulus passes
 //! `is_probable_prime` once per ring, and division, gcd and factorization are infallible
 //! on it;
+//! the 𝔽_p primitives behind radical root-taking (`nth_root` by
+//! Adleman–Manders–Miller, the quadratic extension `𝔽_p²`) and root finding under the
+//! splits-completely contract (`FpPoly::roots_split`/`root_split`: radicals in degrees
+//! 2–4, random splitting above, every answer verified against the polynomial);
 //! factorization over 𝔽_p (Cantor–Zassenhaus) and ℤ
 //! (Hensel + recombination); Sturm sequences, real-root isolation and exact comparison;
 //! validated evaluation and ball-certified roots; and the float tier with complex root
@@ -132,6 +136,9 @@ mod pow;
 mod resultant;
 /// Real root isolation, refinement, integer parts.
 mod roots;
+/// Root finding under the splits-completely contract — the engines behind
+/// `FpPoly::roots_split`/`root_split`: radicals in degrees 2–4, random splitting above.
+mod roots_split;
 /// Squarefree decomposition (Yun), the squarefree predicate, deflation.
 mod squarefree;
 /// Sturm sequences and exact real-root counting.

@@ -177,6 +177,39 @@ workspace-wide performance backlog lives in the repo-root `PERF.md`.
   the `expect`s into panics, by contract. No `Deref` to `PolyInCtx` — the `Result`-shaped
   methods would come through it and the two surfaces would mix on one value; `inner()`/
   `into_inner()` are the explicit ways out.
+- The 𝔽_p root-taking primitives (`fp_ext`, issue #6) stay in this crate by decision:
+  `dashu-int` owns `sqrt` and these are its generalizations, but its API is the one still
+  moving — the kernels are written against `FpCoefficient` and the private powering shape
+  `PowField`, never a concrete ring, so a later move upstream carries them unchanged.
+  `nth_root(a, q, ctx) -> Option<C>` is Adleman–Manders–Miller for any `q ≥ 1`: `q` is
+  factored by `dashu-ntheory`, each prime root verified by `r^q == a` (a non-prime modulus
+  yields `None`, never a wrong root), and `q = 2` is left to dashu-int's `sqrt`, which has
+  the closed forms. For `v_q(p − 1) = 1` the closing check **is** the membership test — the
+  power `a^s` is not spent. `QuadraticExt<C>` is `𝔽_p² = 𝔽_p[s]/(s² − c)`: the constructor
+  refuses a square `c`, `least_nonresidue` picks one by `p mod 8`, the product is Karatsuba,
+  the inverse goes through the norm, the conjugate is the Frobenius. One AMM kernel serves
+  both fields through `PowField` (group order `p − 1` / `p² − 1`).
+- Root finding under the **splits-completely contract** (`FpPoly::roots_split() ->
+  Option<Vec<C>>`, `root_split() -> Option<C>`; the engines are `pub(crate)` in the private
+  `roots_split` module and exist only behind the certified surface — there is no
+  `PolyInCtx::roots_split_fp`): degree 2 by the discriminant, 3 by Cardano, 4 by Ferrari,
+  ≥ 5 by random splitting — Cantor–Zassenhaus at degree 1 with the pipeline's Frobenius and
+  distinct-degree stages left out, on the product of the distinct irreducible factors, 16
+  draws per factor; 𝔽₂ and 𝔽₃'s cubic and quartic go straight to the exact engine.
+  **The contract picks the path, never the answer**: every candidate is evaluated, an
+  all-roots answer must divide the polynomial down to the constant 1 by monic synthetic
+  division (which inverts nothing — the reason the engines are safe on a `PolyInCtx` over
+  any modulus), and whenever the fast route stops short the engine behind `roots_fp`
+  answers. So over a certified prime `roots_split` is `Some` exactly when the polynomial is
+  a product of linear factors (repeated roots listed once, sorted by residue) and
+  `root_split` exactly when it has a root. The cubic runs on `p mod 3` (not the issue's
+  mod-9 table, which was corrected): `p ≡ 1` keeps Cardano in 𝔽_p — a splitting cubic's Δ
+  is a square there and `ω = (−1 + √(−3))/2`; `p ≡ 2` has Δ a non-residue, so the whole
+  computation moves to `𝔽_p[s]/(s² + 3)` — `ω` for free, `√Δ = z·s`, the cube root by AMM
+  with `t = v₃(p + 1)` — and the roots must come back with a zero `s`-part. The tests
+  probe the radical and random routes **directly**: a polynomial the oracle says splits
+  must be answered by the fast route itself, because a wrong formula would otherwise hide
+  behind the fallback (one did — Ferrari's `3a⁴/256`).
 - Canonical outputs: GCDs/factors primitive with positive lc over ℤ, monic over fields and
   ℤ/p; the 𝔽_p root lists come out sorted by residue. Randomized factorization
   (Cantor–Zassenhaus) is deterministic by default (seed from the coefficients); the `rand`

@@ -28,6 +28,15 @@
 //! `expect`s behind this surface into panics, which is exactly what the name promises: the
 //! infallibility is as good as the primality test, and no better.
 //!
+//! # Root finding under a contract
+//!
+//! [`roots_split`](crate::fp::FpPoly::roots_split) and
+//! [`root_split`](crate::fp::FpPoly::root_split) are for a polynomial *known* to split
+//! over 𝔽_p: by radicals in degrees 2–4, by random splitting above. A contract can be
+//! wrong, so every answer is verified against the polynomial, and the exact engine behind
+//! [`roots`](crate::fp::FpPoly::roots) answers whenever the fast route stops short — the
+//! contract decides the path, never the answer.
+//!
 //! # Examples
 //!
 //! ```
@@ -54,7 +63,7 @@ use dashu_int::modular::Reduced;
 use dashu_int::monty::Montgomery;
 use dashu_ntheory::is_probable_prime;
 
-use crate::factor_fp::FpCoefficient;
+use crate::factor_fp::{FpCoefficient, seed_from};
 use crate::in_ctx::PolyInCtx;
 use crate::ring::{NonInvertible, TryField};
 
@@ -447,13 +456,123 @@ impl<C: FpCoefficient> FpPoly<C> {
     }
 
     /// The roots of `self` in 𝔽_p, each distinct root once, sorted by residue — an empty
-    /// list when there are none.
+    /// list when there are none. For a polynomial known to be a product of linear factors,
+    /// [`roots_split`](Self::roots_split) reaches the same list by a shorter road.
     ///
     /// # Panics
     ///
     /// If `self` is the zero polynomial.
     pub fn roots(&self) -> Vec<C> {
         certified(self.inner.roots_fp())
+    }
+
+    /// Every root of `self` in 𝔽_p under the **splits-completely contract**: `Some(roots)`
+    /// — each distinct root once, sorted by residue — exactly when `self` is a product of
+    /// linear factors over 𝔽_p, and `None` when it is not.
+    ///
+    /// This is the entry for a caller who *knows* the polynomial splits — a product
+    /// `∏(x − rᵢ)` built on purpose, or one whose roots are being searched for — and wants
+    /// the roots without paying for the factorization pipeline [`roots`](Self::roots) runs
+    /// (`gcd(f, x^p − x)`, then equal-degree splitting):
+    ///
+    /// - degree 2: the square root of the discriminant;
+    /// - degree 3: Cardano on `t³ + P·t + Q` — a square root and a cube root in 𝔽_p when
+    ///   `p ≡ 1 (mod 3)`, in the quadratic extension
+    ///   ([`Fp2Barrett`](crate::fp_ext::Fp2Barrett) / [`Fp2Monty`](crate::fp_ext::Fp2Monty))
+    ///   when `p ≡ 2 (mod 3)`, where the radicals of a splitting cubic live;
+    /// - degree 4: Ferrari — one root of the resolvent cubic, then two quadratics;
+    /// - degree ≥ 5: random splitting, Cantor–Zassenhaus at degree 1 with the pipeline's
+    ///   Frobenius and distinct-degree stages left out — the stages a polynomial known to
+    ///   split does not need.
+    ///
+    /// Degrees 2–4 cost a bounded number of roots and powers whatever the size of `p`, and
+    /// the saving over [`roots`](Self::roots) grows with it.
+    ///
+    /// # The contract picks the path, never the answer
+    ///
+    /// A wrong contract costs time, not truth. Every candidate root is verified against
+    /// the polynomial — evaluated, and divided out of it down to the constant 1 — and when
+    /// the fast route stops short (the square root of a non-residue, a cube root that does
+    /// not exist, a factor that used up its sixteen random draws), the exact engine behind
+    /// [`roots`](Self::roots) runs and its answer is returned. So `roots_split` is a
+    /// function of the polynomial alone: `Some(roots)` exactly when `self` factors into
+    /// linear factors over 𝔽_p — `roots` is then the list [`roots`](Self::roots) returns —
+    /// and `None` otherwise, including for a polynomial with some roots and a factor of
+    /// degree ≥ 2. Repeated roots are listed once each. A constant or linear polynomial
+    /// splits (to the empty list and to its one root); over 𝔽₂ and 𝔽₃, where the formulas'
+    /// divisors vanish, the exact engine answers directly.
+    ///
+    /// The square roots are dashu-int's own, the cube roots [`nth_root`](crate::fp_ext::nth_root)'s.
+    /// The random draws derive from the coefficients, so the answer is deterministic; the
+    /// `rand` feature's `roots_split_with` takes entropy instead.
+    ///
+    /// # Panics
+    ///
+    /// If `self` is the zero polynomial.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use dashu_int::{UBig, fast_div::ConstDivisor};
+    /// # use dashu_poly::fp::FpBarrettRing;
+    /// let ring = ConstDivisor::new(UBig::from(1_000_000_007u32));
+    /// let fp = FpBarrettRing::new(&ring).unwrap();
+    /// let p = 1_000_000_007u32;
+    /// let linear = |a: u32| fp.poly(vec![ring.reduce(p - a), ring.reduce(1)]);
+    /// // ∏(x − a) for a = 1, 2, 3: three roots, by residue.
+    /// let f = linear(1).mul(&linear(2)).mul(&linear(3));
+    /// assert_eq!(f.roots_split().unwrap().iter().map(|r| r.residue()).collect::<Vec<_>>(),
+    ///            [UBig::from(1u8), UBig::from(2u8), UBig::from(3u8)]);
+    /// // A violated contract: p ≡ 3 (mod 4), so x² + 1 has no root and (x − 5)(x² + 1)
+    /// // does not split — `None`, though its one root is still found by `root_split`.
+    /// let g = linear(5).mul(&fp.poly(vec![ring.reduce(1), ring.reduce(0), ring.reduce(1)]));
+    /// assert!(g.roots_split().is_none());
+    /// assert_eq!(g.roots().iter().map(|r| r.residue()).collect::<Vec<_>>(), [UBig::from(5u8)]);
+    /// assert_eq!(g.root_split().unwrap().residue(), UBig::from(5u8));
+    /// // A constant has no roots and splits for having none.
+    /// assert_eq!(fp.constant(ring.reduce(1)).roots_split(), Some(Vec::new()));
+    /// ```
+    pub fn roots_split(&self) -> Option<Vec<C>> {
+        certified(self.inner.roots_split_seeded(seed_from(&self.inner)))
+    }
+
+    /// One root of `self` in 𝔽_p under the **splits-completely contract**: `Some(r)` with
+    /// `self(r) = 0` exactly when `self` has a root in 𝔽_p, `None` when it has none. Which
+    /// root comes back is not specified.
+    ///
+    /// The single-root road of [`roots_split`](Self::roots_split): the same formulas
+    /// stopped after the first root — one cube instead of three for the cubic, the first
+    /// quadratic for the quartic — and in degree ≥ 5 only the smaller half of every random
+    /// split is descended: about two powering steps at any degree, against the full
+    /// recursive split that finding every root costs.
+    ///
+    /// The contract decides the path here too, never the answer: a candidate is verified by
+    /// evaluation before it is returned, and when the fast route stops short the exact
+    /// engine behind [`roots`](Self::roots) supplies the root (its least one, by residue).
+    /// `root_split` returning `None` therefore means the polynomial has no root in 𝔽_p,
+    /// whatever the caller promised.
+    ///
+    /// # Panics
+    ///
+    /// If `self` is the zero polynomial.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use dashu_int::{UBig, fast_div::ConstDivisor};
+    /// # use dashu_poly::fp::FpBarrettRing;
+    /// let ring = ConstDivisor::new(UBig::from(1_000_000_007u32));
+    /// let fp = FpBarrettRing::new(&ring).unwrap();
+    /// let f = fp.poly(vec![ring.reduce(6), ring.reduce(11), ring.reduce(999_999_995), ring.reduce(1)]);
+    /// let r = f.root_split().unwrap();
+    /// assert!(f.eval(&r).is_zero());
+    /// // x² + 1 has no root over 𝔽_p (p ≡ 3 mod 4), and a constant none either.
+    /// let g = fp.poly(vec![ring.reduce(1), ring.reduce(0), ring.reduce(1)]);
+    /// assert!(g.root_split().is_none());
+    /// assert!(fp.constant(ring.reduce(1)).root_split().is_none());
+    /// ```
+    pub fn root_split(&self) -> Option<C> {
+        certified(self.inner.root_split_seeded(seed_from(&self.inner)))
     }
 }
 
@@ -479,6 +598,19 @@ mod rand_variants {
             let p = C::modulus(self.inner.ctx());
             let g = certified(self.inner.linear_part(&p));
             certified(roots_of_linear_part(&g, &p, rng.next_u64()))
+        }
+
+        /// The entropy-taking [`roots_split`](FpPoly::roots_split): the random splitting's
+        /// draws come from the caller's RNG instead of the coefficient derivation. The zero
+        /// polynomial panics.
+        pub fn roots_split_with(&self, rng: &mut impl rand::Rng) -> Option<Vec<C>> {
+            certified(self.inner.roots_split_seeded(rng.next_u64()))
+        }
+
+        /// The entropy-taking [`root_split`](FpPoly::root_split). The zero polynomial
+        /// panics.
+        pub fn root_split_with(&self, rng: &mut impl rand::Rng) -> Option<C> {
+            certified(self.inner.root_split_seeded(rng.next_u64()))
         }
     }
 }
@@ -742,6 +874,8 @@ mod tests {
         assert!(std::panic::catch_unwind(|| z.factor()).is_err());
         assert!(std::panic::catch_unwind(|| z.squarefree()).is_err());
         assert!(std::panic::catch_unwind(|| z.roots()).is_err());
+        assert!(std::panic::catch_unwind(|| z.roots_split()).is_err());
+        assert!(std::panic::catch_unwind(|| z.root_split()).is_err());
         assert!(std::panic::catch_unwind(|| f.powmod(&UBig::from(2u8), &z)).is_err());
         assert!(std::panic::catch_unwind(|| f.div_scalar(&ring.reduce(0))).is_err());
         assert!(f.mul_scalar(&ring.reduce(0)).is_zero());
@@ -818,6 +952,81 @@ mod tests {
         );
     }
 
+    /// An engine's answer as residues.
+    fn residues<C: FpCoefficient>(roots: Option<Vec<C>>) -> Option<Vec<UBig>> {
+        roots.map(|roots| roots.iter().map(|r| r.residue_ubig()).collect())
+    }
+
+    /// `∏(x − rᵢ)` for `degree` random roots over the certified ring.
+    fn product_of_linears<C: FpCoefficient>(
+        fp: &FpRing<C>,
+        m: &UBig,
+        degree: usize,
+        rng: &mut Lcg,
+    ) -> FpPoly<C> {
+        let mut f = fp.one();
+        for _ in 0..degree {
+            let r = &UBig::from(rng.next()) % m;
+            let minus_r = if r.is_zero() { UBig::ZERO } else { m - &r };
+            f = f.mul(&fp.poly(vec![fp.elem(minus_r), fp.elem(UBig::ONE)]));
+        }
+        f
+    }
+
+    #[test]
+    fn split_roots_are_roots_whenever_the_polynomial_splits() {
+        // `roots_split` is `Some` exactly when the polynomial is a product of linear
+        // factors — judged here by `factor()`, a third road — and then carries the list
+        // `roots()` does; `root_split` is one of its members. Random polynomials, plus
+        // the products the contract is written for, under a random leading unit.
+        let mut rng = Lcg(0x5F1F);
+        let moduli = [
+            UBig::from(7u8),
+            UBig::from(1_000_000_007u32),
+            UBig::from(2305843009213693951u64),
+            UBig::from(2u8).pow(127) - UBig::ONE,
+        ];
+        for m in &moduli {
+            let ring = ConstDivisor::new(m.clone());
+            let fp = FpBarrettRing::new(&ring).unwrap();
+            let agree = |f: &FpBarrettPoly<'_>| {
+                if f.is_zero() {
+                    return; // its panics are the other test's
+                }
+                let splits = f.factor().iter().all(|(g, _)| g.degree() == Some(1));
+                let roots = f.roots();
+                assert_eq!(f.roots_split(), splits.then(|| roots.clone()));
+                match f.root_split() {
+                    Some(r) => {
+                        assert!(roots.contains(&r));
+                        assert!(f.eval(&r).is_zero());
+                    }
+                    None => assert!(roots.is_empty()),
+                }
+            };
+            for degree in 0..=8usize {
+                for _ in 0..5 {
+                    agree(&random_poly(&fp, degree, &mut rng));
+                }
+                let f = product_of_linears(&fp, m, degree, &mut rng);
+                agree(&f);
+                agree(&f.mul_scalar(&fp.elem(UBig::from(rng.next() | 1))));
+            }
+            // The same on the Montgomery backend: the radical degrees and above, then a
+            // quadratic that splits exactly when −1 is a square.
+            let monty = MontgomeryRepr::new(m.clone());
+            let fp = FpMontyRing::new(&monty).unwrap();
+            for degree in [2usize, 3, 4, 5, 6] {
+                let f = product_of_linears(&fp, m, degree, &mut rng);
+                assert_eq!(residues(f.roots_split()), residues(Some(f.roots())));
+                assert!(f.root_split().is_some_and(|r| f.eval(&r).is_zero()));
+            }
+            let g = fp.monomial(2).add(&fp.one());
+            assert_eq!(g.roots_split().is_some(), !g.roots().is_empty());
+            assert_eq!(g.root_split().is_some(), !g.roots().is_empty());
+        }
+    }
+
     /// The entropy-taking variants: same outputs as the seeded engines, from any seed.
     #[cfg(feature = "rand")]
     #[test]
@@ -861,9 +1070,25 @@ mod tests {
         };
         let expected = key(&f.factor());
         let expected_roots = f.roots();
+        // The root-finding contract: (x + 1)³(x − 1)² by Cardano, x⁷ − x = ∏_{a ∈ 𝔽₇}(x − a)
+        // by random splitting.
+        let g = fp.monomial(7).sub(&fp.monomial(1));
+        let expected_split = f.roots_split();
+        let expected_g = g.roots_split();
+        assert_eq!(expected_g.as_ref().map(|roots| roots.len()), Some(7));
         for seed in [0u64, 1, 0xDEAD_BEEF, u64::MAX] {
             assert_eq!(key(&f.factor_with(&mut Counter(seed))), expected);
             assert_eq!(f.roots_with(&mut Counter(seed)), expected_roots);
+            assert_eq!(f.roots_split_with(&mut Counter(seed)), expected_split);
+            assert_eq!(g.roots_split_with(&mut Counter(seed)), expected_g);
+            assert!(
+                f.root_split_with(&mut Counter(seed))
+                    .is_some_and(|r| expected_roots.contains(&r))
+            );
+            assert!(
+                g.root_split_with(&mut Counter(seed))
+                    .is_some_and(|r| g.eval(&r).is_zero())
+            );
         }
     }
 }

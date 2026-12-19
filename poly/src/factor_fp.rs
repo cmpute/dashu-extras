@@ -187,8 +187,9 @@ fn nonconstant<C: TryField>(p: &PolyInCtx<C>) -> bool {
 
 /// Unwraps a pipeline exact division: over the assumed-prime modulus the divisor is a monic
 /// gcd factor and division is exact; `None` means the pipeline lost exactness (the caller's
-/// modulus is not prime), reported as the tier's `NonInvertible` failure.
-fn exact<C: TryField>(
+/// modulus is not prime), reported as the tier's `NonInvertible` failure. Shared with the
+/// contract root-finding engines (`roots_split.rs`).
+pub(crate) fn exact<C: TryField>(
     q: Result<Option<PolyInCtx<C>>, NonInvertible>,
 ) -> Result<PolyInCtx<C>, NonInvertible> {
     q?.ok_or(NonInvertible)

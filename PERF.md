@@ -51,6 +51,24 @@ In rough value order:
 12. **Half-gcd allocation tuning** — the engine allocates fresh vectors at every
     recursion node (one memory pool with aliased views would remove that); Strassen for
     the 2×2 matrix products. Constant-factor work, only worth it once item 11 lands.
+13. **The extension's cube root on the norm-one subgroup** — `nth_root` in `𝔽_p²` runs
+    Adleman–Manders–Miller against the full group order `p² − 1`, so with `3 | p + 1`
+    every power carries a 2048-bit exponent at three base products a step. The Sylow-3
+    subgroup lives in the norm-one group (order `p + 1`): `a^(p−1)`, a conjugate over an
+    inverse, lands there, the base-field part is a cube root under the bijective cube map
+    (`3 ∤ p − 1`), and both exponents halve. Its measured share (1024 bits,
+    `poly/examples/roots_split_bench.rs`): the `p ≡ 2 (mod 3)` cubic costs 5.6–7.8 ms at
+    `v₃(p + 1) = 1` and 35–39 ms at `v₃(p + 1) = 3`, against 1.2–5.1 ms for the in-field row.
+14. **A square-root plan behind `FpRing`** — every radical calls dashu-int's `sqrt`, which
+    rebuilds the modulus's `SqrtPlan` on each call; at 1024 bits that call is the
+    quadratic's whole cost (0.41–0.58 ms for `p ≡ 3 (mod 4)`, 1.2–1.6 ms for
+    `p ≡ 1 (mod 8)`). The certified ring is the natural home for one plan per modulus; the
+    plan type is per-backend, which is the only wrinkle.
+15. **The all-roots random split is splitting-bound** — a measurement, not a proposal, to
+    keep the next optimization honest: at degree ≥ 5 `roots_split` leaves out only the
+    Frobenius and distinct-degree stages and measures 0.9–2.1× against `roots` at 1024
+    bits; the one-root descent, which skips the recursion, is where that degree's win is
+    (2.3–3.6×). The splitting itself is `O(M(n)·log n·log p)` and moves with items 1 and 11.
 
 ## dashu-algebraic
 
