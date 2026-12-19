@@ -12,7 +12,10 @@
 //! The pieces variant [`remainder_tree_pieces`] reduces each piece of `x` down the tree on
 //! its own — no piece ever meets the whole — so no single largest division exists and every
 //! level is an independent batch of divisions: the hook a consumer uses to spread the work
-//! across threads, each piece's residues multiplied at the leaves.
+//! across threads, each piece's residues multiplied at the leaves. The descent itself is
+//! public at every scale — [`remainder_levels`] (the levels, root first), [`node_residue`]
+//! (one reduction) and [`step_level`] (one level, splittable by parents) — so a consumer
+//! that parallelizes can drive the walk and batch each level itself.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -113,18 +116,123 @@ pub fn product(values: impl IntoIterator<Item = UBig>) -> UBig {
 /// ```
 #[must_use]
 pub fn remainder_tree(x: &UBig, tree: &[Vec<UBig>]) -> Vec<UBig> {
-    // The root level's single node, and everything below it.
-    let Some((root_level, levels)) = tree.split_last() else {
+    let mut levels = remainder_levels(tree);
+    let Some(root) = levels.next().and_then(|root_level| root_level.first()) else {
         return Vec::new();
     };
-    let Some(root) = root_level.first() else {
-        return Vec::new();
-    };
-    let mut residues = vec![top_residue(x, root)];
-    for level in levels.iter().rev() {
-        residues = descend(residues, level);
+    let mut residues = vec![node_residue(x, root)];
+    for level in levels {
+        residues = step_level(&residues, level);
     }
     residues
+}
+
+/// The levels of a [`product_tree`], in descent order — the root level first (one node, for
+/// a tree of [`product_tree`]'s own construction), the leaves last: the order
+/// [`remainder_tree`]'s descent walks, exposed so that a consumer can drive the descent
+/// itself, level by level (see [`step_level`] — the shape that spreads each level's
+/// divisions across a thread pool).
+///
+/// # Examples
+///
+/// ```
+/// # use dashu_int::UBig;
+/// # use dashu_ntheory::{product_tree, remainder_levels};
+/// let tree = product_tree([5u8, 7, 9, 11].map(UBig::from).to_vec());
+/// let levels: Vec<&[UBig]> = remainder_levels(&tree).collect();
+/// assert_eq!(levels.len(), 3);
+/// assert_eq!(levels[0], [3465u64].map(UBig::from)); // the root: 5·7·9·11
+/// assert_eq!(levels[1], [35u64, 99].map(UBig::from));
+/// assert_eq!(levels[2], [5u64, 7, 9, 11].map(UBig::from)); // the leaves last
+/// ```
+pub fn remainder_levels(tree: &[Vec<UBig>]) -> impl DoubleEndedIterator<Item = &[UBig]> + Clone {
+    tree.iter().rev().map(Vec::as_slice)
+}
+
+/// The descent's atom: `residue mod node`, or the residue itself when it is already below
+/// the node — the division would answer it unchanged. The top step of a descent is this
+/// against the root; every reduction inside a level is this against a node.
+///
+/// # Panics
+///
+/// If `node` is zero — dashu-int's division by zero.
+///
+/// # Examples
+///
+/// ```
+/// # use dashu_int::UBig;
+/// # use dashu_ntheory::node_residue;
+/// assert_eq!(node_residue(&UBig::from(1000u16), &UBig::from(7u8)), UBig::from(6u16));
+/// // Already below the node: carried, no division.
+/// assert_eq!(node_residue(&UBig::from(6u16), &UBig::from(7u8)), UBig::from(6u16));
+/// ```
+#[must_use]
+pub fn node_residue(residue: &UBig, node: &UBig) -> UBig {
+    if residue < node {
+        residue.clone()
+    } else {
+        residue % node
+    }
+}
+
+/// One level of a descent: the residues of the parents against their children.
+/// `residues[i]` is the residue of the parent whose children are `level[2i]` and
+/// `level[2i+1]` (an odd `level` ends in a carried node, whose residue is handed down
+/// unchanged), and the output is `level`'s residues in node order — [`node_residue`]'s
+/// rule at every node.
+///
+/// The step is self-similar, which is what makes it **splittable**: a slice of parents
+/// together with exactly their children is a step of its own, and the chunks' outputs
+/// concatenate to the whole step's. That is the seam a consumer driving the descent across
+/// a thread pool splits at — walk [`remainder_levels`], and for every level batch the
+/// (piece, chunk of parents) reductions ([`remainder_tree_pieces`] is the whole
+/// composition for the pieces of a primorial).
+///
+/// # Panics
+///
+/// If `residues` and `level` do not agree — one residue per pair of children — or if any
+/// node of `level` is zero.
+///
+/// # Examples
+///
+/// ```
+/// # use dashu_int::UBig;
+/// # use dashu_ntheory::{node_residue, product_tree, remainder_levels, step_level};
+/// let tree = product_tree([5u8, 7, 9, 11].map(UBig::from).to_vec());
+/// let levels: Vec<&[UBig]> = remainder_levels(&tree).collect();
+/// let mut residues = vec![node_residue(&UBig::from(1000u16), &levels[0][0])];
+/// assert_eq!(residues, [UBig::from(1000u16)]); // below the root: carried
+/// residues = step_level(&residues, levels[1]);
+/// assert_eq!(residues, [20u64, 10].map(UBig::from)); // 1000 % 35, % 99
+/// residues = step_level(&residues, levels[2]);
+/// assert_eq!(residues, [0u64, 6, 1, 10].map(UBig::from)); // 1000 % 5, % 7, % 9, % 11
+///
+/// // Splittable: the parents' slices step on their own.
+/// let left = step_level(&[UBig::from(20u16)], &[UBig::from(5u8), UBig::from(7u8)]);
+/// let right = step_level(&[UBig::from(10u16)], &[UBig::from(9u8), UBig::from(11u8)]);
+/// assert_eq!([left, right].concat(), [0u64, 6, 1, 10].map(UBig::from));
+/// ```
+#[must_use]
+pub fn step_level(residues: &[UBig], level: &[UBig]) -> Vec<UBig> {
+    assert_eq!(
+        residues.len(),
+        level.len().div_ceil(2),
+        "step_level: {} residues against {} nodes — one residue per pair of children",
+        residues.len(),
+        level.len()
+    );
+    let mut out = Vec::with_capacity(level.len());
+    for (pair, residue) in level.chunks(2).zip(residues) {
+        match pair {
+            [a, b] => {
+                out.push(node_residue(residue, a));
+                out.push(node_residue(residue, b));
+            }
+            [_a] => out.push(residue.clone()),
+            _ => unreachable!("chunks of two"),
+        }
+    }
+    out
 }
 
 /// `(Π pieces) mod leaf` for every leaf of a [`product_tree`], in leaf order — the value
@@ -144,8 +252,9 @@ pub fn remainder_tree(x: &UBig, tree: &[Vec<UBig>]) -> Vec<UBig> {
 /// 1.28 s against 0.98 s for the primorial below 2²⁵ against 300 orders of 4000 bits. The
 /// pieces pay off under parallelism, and the granularity is **per piece** — a worker to a
 /// piece, each level's batch as it comes. Batching all the pieces' divisions *within* a
-/// level — the shape that spreads the work evenly across a thread pool — needs a
-/// level-batched or stepped API, which this surface does not express yet.
+/// level — the shape that spreads the work evenly across a thread pool — is the stepped
+/// shape: [`remainder_levels`], [`step_level`] and [`node_residue`] express it, and this
+/// function is their composition.
 ///
 /// # Panics
 ///
@@ -169,11 +278,26 @@ pub fn remainder_tree_pieces(pieces: &[UBig], tree: &[Vec<UBig>]) -> Vec<UBig> {
     let Some(leaves) = tree.first() else {
         return Vec::new();
     };
-    // The empty product: 1 at every leaf.
-    let mut acc = vec![UBig::ONE; leaves.len()];
-    for piece in pieces {
-        for (i, residue) in remainder_tree(piece, tree).into_iter().enumerate() {
-            acc[i] = (&acc[i] * &residue) % &leaves[i];
+    let mut levels = remainder_levels(tree);
+    let Some(root) = levels.next().and_then(|root_level| root_level.first()) else {
+        return Vec::new();
+    };
+    // One residue per piece at the root; every level multiplies each piece's state out to
+    // the level's nodes — the level batches a pool would split (see [`step_level`]).
+    let mut state: Vec<Vec<UBig>> = pieces
+        .iter()
+        .map(|piece| vec![node_residue(piece, root)])
+        .collect();
+    for level in levels {
+        for piece_state in &mut state {
+            *piece_state = step_level(piece_state, level);
+        }
+    }
+    // The pieces' residues multiply at the leaves, one reduction per multiplication.
+    let mut acc: Vec<UBig> = leaves.iter().map(|_| UBig::ONE).collect();
+    for piece_state in &state {
+        for ((a, leaf), residue) in acc.iter_mut().zip(leaves).zip(piece_state) {
+            *a = (&*a * residue) % leaf;
         }
     }
     acc
@@ -205,39 +329,6 @@ pub fn remainder_tree_pieces(pieces: &[UBig], tree: &[Vec<UBig>]) -> Vec<UBig> {
 #[must_use]
 pub fn batch_remainders(x: &UBig, moduli: &[UBig]) -> Vec<UBig> {
     remainder_tree(x, &product_tree(moduli.to_vec()))
-}
-
-/// The residue of `x` against the root: `x % root`, or `x` itself when it is already below.
-fn top_residue(x: &UBig, root: &UBig) -> UBig {
-    if x < root { x.clone() } else { x % root }
-}
-
-/// The residues of the parent level against the nodes of the level below: each node's
-/// residue is the reduction of its parent's, or the parent's own residue carried when it is
-/// already below the node (the division would answer the dividend unchanged). A level's
-/// carried last node hands its residue down unchanged.
-fn descend(residues: Vec<UBig>, level: &[UBig]) -> Vec<UBig> {
-    let mut out = Vec::with_capacity(level.len());
-    for (pair, residue) in level.chunks(2).zip(&residues) {
-        match pair {
-            [a, b] => {
-                out.push(node_residue(residue, a));
-                out.push(node_residue(residue, b));
-            }
-            [_a] => out.push(residue.clone()),
-            _ => unreachable!("chunks of two"),
-        }
-    }
-    out
-}
-
-/// `residue mod node`, or the residue itself when it is already below the node.
-fn node_residue(residue: &UBig, node: &UBig) -> UBig {
-    if residue < node {
-        residue.clone()
-    } else {
-        residue % node
-    }
 }
 
 #[cfg(test)]
@@ -426,5 +517,116 @@ mod tests {
         for (r, m) in batch_remainders(&x, &moduli).into_iter().zip(&moduli) {
             assert_eq!(r.is_zero(), (&x % m).is_zero(), "m = {m}");
         }
+    }
+
+    /// The stepped primitives compose to [`remainder_tree`]: the manual walk — the levels,
+    /// the root step, one [`step_level`] per level — lands on the same residues, and a level
+    /// stepped in parents' chunks concatenates to the whole step (the seam a pool splits
+    /// at). The pieces variant, walked level by level, matches its own entry point.
+    #[test]
+    fn stepped_composition_matches_the_descent() {
+        let mut next = stream(0x57_54_45_50); // "STEP"
+        for piece_count in [0, 1, 5, 9] {
+            let moduli = random_moduli(&mut next, 13);
+            let tree = product_tree(moduli.clone());
+            let x = random_big(&mut next, 12);
+            let expected = remainder_tree(&x, &tree);
+
+            // The whole walk, one level at a time.
+            let mut levels = remainder_levels(&tree);
+            let root = levels
+                .next()
+                .and_then(|level| level.first())
+                .expect("a root");
+            let mut residues = vec![node_residue(&x, root)];
+            for level in levels {
+                residues = step_level(&residues, level);
+            }
+            assert_eq!(residues, expected, "{piece_count} pieces");
+
+            // The same walk with every level split into chunks of three parents —
+            // concatenating back to the step the whole level makes.
+            let mut levels = remainder_levels(&tree);
+            let root = levels
+                .next()
+                .and_then(|level| level.first())
+                .expect("a root");
+            let mut residues = vec![node_residue(&x, root)];
+            for level in levels {
+                residues = residues
+                    .chunks(3)
+                    .zip(level.chunks(6))
+                    .flat_map(|(parents, children)| step_level(parents, children))
+                    .collect();
+            }
+            assert_eq!(residues, expected, "split, {piece_count} pieces");
+
+            // The pieces variant walked by hand: per-piece states, multiplied at the leaves.
+            let pieces: Vec<UBig> = (0..piece_count)
+                .map(|_| {
+                    let p = random_big(&mut next, 3);
+                    if p.is_zero() { UBig::from(2u8) } else { p }
+                })
+                .collect();
+            let leaves = tree.first().expect("a level");
+            let mut levels = remainder_levels(&tree);
+            let root = levels
+                .next()
+                .and_then(|level| level.first())
+                .expect("a root");
+            let mut state: Vec<Vec<UBig>> = pieces
+                .iter()
+                .map(|piece| vec![node_residue(piece, root)])
+                .collect();
+            for level in levels {
+                for piece_state in &mut state {
+                    *piece_state = step_level(piece_state, level);
+                }
+            }
+            let mut acc: Vec<UBig> = leaves.iter().map(|_| UBig::ONE).collect();
+            for piece_state in &state {
+                for ((a, leaf), residue) in acc.iter_mut().zip(leaves).zip(piece_state) {
+                    *a = (&*a * residue) % leaf;
+                }
+            }
+            assert_eq!(
+                acc,
+                remainder_tree_pieces(&pieces, &tree),
+                "{piece_count} pieces"
+            );
+        }
+    }
+
+    /// The levels in descent order: the root level first, the leaves last; the degenerate
+    /// trees at the edges.
+    #[test]
+    fn levels_order() {
+        let u = |v: u64| UBig::from(v);
+        let tree = product_tree(vec![u(5), u(7), u(9), u(11)]);
+        let levels: Vec<&[UBig]> = remainder_levels(&tree).collect();
+        assert_eq!(levels.len(), 3);
+        assert_eq!(levels[0], &[u(3465)][..]);
+        assert_eq!(levels[1], &[u(35), u(99)][..]);
+        assert_eq!(levels[2], &[u(5), u(7), u(9), u(11)][..]);
+        // Backwards from the leaves is the same walk in reverse.
+        let mut back: Vec<&[UBig]> = remainder_levels(&tree).rev().collect();
+        back.reverse();
+        assert_eq!(back, levels);
+
+        assert_eq!(remainder_levels(&[]).count(), 0);
+        assert_eq!(remainder_levels(&product_tree(vec![])).count(), 1); // [[]]
+    }
+
+    /// The documented panic: a level whose residue count does not match its pairs.
+    #[test]
+    #[should_panic(expected = "step_level: 1 residues against 4 nodes")]
+    fn step_level_panics_on_mismatched_slices() {
+        let level = [
+            UBig::from(5u8),
+            UBig::from(7u8),
+            UBig::from(9u8),
+            UBig::from(11u8),
+        ];
+        drop(step_level(&[UBig::from(20u16)], &level));
     }
 }

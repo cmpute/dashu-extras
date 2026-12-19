@@ -50,7 +50,10 @@ crate root:
   primorial) costs one large division instead of one per modulus. Against 300 curve orders
   of 4000 bits, the primorial below 2²⁵ lands in about 1.0 s where direct `%` takes 10.8
   (11×). The pieces variant reduces each factor piece on its own — no piece meets the whole
-  — and is the shape a consumer spreads across threads.
+  — and is the shape a consumer spreads across threads; the descent's own primitives
+  (`remainder_levels` / `step_level` / `node_residue`) are public too, for driving the walk
+  level by level — each level's divisions as one batch, the shape that fills a thread pool
+  evenly.
 
 Everything is deterministic — fixed bases and parameters, value-derived seeds (the rho
 constants, the sieve's polynomial groups), bit-identical across runs. Operations on ℤ/n (modular powering, the Jacobi symbol, the modular square root)

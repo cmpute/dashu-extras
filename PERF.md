@@ -92,15 +92,17 @@ upstream, this crate's engines move there):
    `primorial_segments` above the sieve) — the primorial below 2²⁵ against 300 curve orders
    of 4000 bits measured at 1.0 s against 10.8 s of direct `%` (11×). What stays open: the
    **batch gcd** (Bernstein's gcd over many values at once — the same product/remainder
-   tree is its substrate, so the door stays open), and threads inside the crate — the
-   engines are single-threaded and deterministic by decision, so the per-piece parallel
-   shape (`remainder_tree_pieces`, whose pieces are the factors of a primorial) is the
-   consumer's hook, its granularity **per piece** — a worker to a piece. What no surface
-   expresses yet is the **level-batched piece descent** — all the pieces' divisions of one
-   level as one batch, which is what balances evenly across a thread pool (the ECPP
-   descent measured its pieces win on that shape, 71 → 18.8 ms at 24 threads) — a stepped
-   API or a `_with(threads)` twin would express it; until then a consumer keeps its local
-   level-batched variant. GPU-style batching stays out of scope (a CPU `std` crate).
+   tree is its substrate, so the door stays open), and an in-crate `_with(threads)`
+   convenience — the engines are single-threaded and deterministic by decision, so the
+   crate itself spawns no threads. The parallelism is expressible without them: the
+   per-piece shape is `remainder_tree_pieces` (whose pieces are the factors of a primorial,
+   a worker to a piece), and the **level-batched piece descent** — all the pieces'
+   divisions of one level as one batch, which is what balances evenly across a thread pool
+   (the ECPP descent measured its pieces win on that shape, 71 → 18.8 ms at 24 threads) —
+   is the stepped primitives (`remainder_levels` / `step_level` / `node_residue`, which
+   `remainder_tree` and `remainder_tree_pieces` are compositions of): a consumer walks the
+   levels and feeds each level's (piece, chunk of parents) reductions to its own pool.
+   GPU-style batching stays out of scope (a CPU `std` crate).
 4. **Barrett/Montgomery crossover below 256 bits** — the kernels run on `MontgomeryRepr`
    at every size, untuned at the small end where `dashu-int`'s own guidance still favors
    Barrett (Montgomery pulls ahead from roughly 256 bits). Nothing depends on the choice;

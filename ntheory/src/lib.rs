@@ -36,7 +36,8 @@
 //!   with the small factors first.
 //! - [`remainder_tree`] / [`remainder_tree_pieces`] / [`batch_remainders`] — `x` reduced
 //!   against many moduli at once: the batch trial division of a product-tree descent, whole
-//!   or by pieces.
+//!   or by pieces — with the descent's own primitives ([`remainder_levels`], [`step_level`],
+//!   [`node_residue`]) public for consumers that drive it level by level.
 //!
 //! The statements about ℤ are this crate's. The operations on ℤ/n that they rest on —
 //! modular powering, the Jacobi symbol, the modular square root — are `dashu-int`'s, on its
@@ -104,7 +105,10 @@ mod siqs;
 /// The squarefree decomposition `n = f²·d₀`.
 mod squarefree;
 
-pub use batch::{batch_remainders, product, product_tree, remainder_tree, remainder_tree_pieces};
+pub use batch::{
+    batch_remainders, node_residue, product, product_tree, remainder_levels, remainder_tree,
+    remainder_tree_pieces, step_level,
+};
 pub use factor::{factor, factor_fermat, factor_pm1, factor_rho, factor_siqs, factor_td};
 pub use primality::is_probable_prime;
 pub use primes::{prime_segments, primes_up_to, primorial, primorial_segments};
