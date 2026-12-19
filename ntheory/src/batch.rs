@@ -415,8 +415,8 @@ impl Inversion {
     }
 
     /// The gcd with the modulus, if this is a
-    /// [`NonInvertible`](Inversion::NonInvertible) — the payload [`inverse`]
-    /// ([`Inversion::inverse`]) drops.
+    /// [`NonInvertible`](Inversion::NonInvertible) — the payload
+    /// [`inverse`](Inversion::inverse) drops.
     pub fn as_gcd(&self) -> Option<&UBig> {
         match self {
             Inversion::NonInvertible(g) => Some(g),
@@ -449,7 +449,8 @@ const MONTY_MIN_BITS: usize = usize::MAX;
 /// entry/exit per element — is visible at small `k`.) Elements without an inverse do
 /// not sink the batch:
 /// every element is answered exactly as the single-element inverse answers it alone,
-/// and a [`NonInvertible`] additionally carries the exact `gcd(element, modulus)` — the
+/// and a [`NonInvertible`](Inversion::NonInvertible) additionally carries the exact
+/// `gcd(element, modulus)` — the
 /// gcds are recovered by bisecting the range into the halves whose products share a
 /// factor with the modulus (a product of units is a unit), so a bad batch still yields
 /// the exact inverse of every good element, at `O(k log k)` multiplications in the

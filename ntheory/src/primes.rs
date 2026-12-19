@@ -10,9 +10,11 @@
 //! primes multiplied into one piece, four primes per `u128` leaf) and [`primorial`] (the
 //! pieces multiplied by a balanced [`product`](crate::product)) — the shapes the batch
 //! remainder entry points ([`crate::remainder_tree`], [`crate::remainder_tree_pieces`])
-//! consume.
+//! consume. Two sieved lists are kept for the crate's own kernels ([`PrimeList`]): the
+//! primes up to 10 000 and up to 1 000 000, each built once.
 
 use std::iter::FusedIterator;
+use std::sync::OnceLock;
 
 use dashu_int::UBig;
 
@@ -280,12 +282,71 @@ fn odd_base_primes(limit: u64) -> Vec<u32> {
     primes
 }
 
+/// A sieved prime list, built once on its first use and shared by every caller afterward —
+/// `factor_pm1`'s stage one and the neighboring primes' presieve ([`crate::next_prime`])
+/// take prefixes of these.
+#[derive(Clone, Copy)]
+pub(crate) enum PrimeList {
+    /// The primes up to 10 000.
+    TenThousand,
+    /// The primes up to 1 000 000.
+    Million,
+}
+
+impl PrimeList {
+    /// The list's primes, ascending with `2` first.
+    pub(crate) fn get(self) -> &'static [u32] {
+        static TEN_THOUSAND: OnceLock<Vec<u32>> = OnceLock::new();
+        static MILLION: OnceLock<Vec<u32>> = OnceLock::new();
+        let (cell, limit) = match self {
+            Self::TenThousand => (&TEN_THOUSAND, 10_000),
+            Self::Million => (&MILLION, 1_000_000),
+        };
+        cell.get_or_init(|| primes_up_to(limit))
+    }
+
+    /// The list's odd primes up to `bound`, ascending — a prefix of the list with `2`
+    /// dropped. A bound inside the list always answers; one beyond it ends at the list's last
+    /// prime.
+    pub(crate) fn odd_primes_to(self, bound: u64) -> &'static [u32] {
+        let all = self.get();
+        &all[1..all.partition_point(|&p| u64::from(p) <= bound)]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::is_probable_prime;
     use crate::primality::sieve;
     use dashu_base::BitTest;
+
+    /// The kept lists are the sieve's own output, and the odd prefixes cut at the bounds the
+    /// kernels use: every prime up to the bound but `2`, whatever lands between two primes.
+    #[test]
+    fn kept_lists_and_odd_prefixes() {
+        for (list, last) in [
+            (PrimeList::TenThousand, 9_973u32),
+            (PrimeList::Million, 999_983),
+        ] {
+            let all = list.get();
+            assert_eq!(all, primes_up_to(u64::from(last)), "the {last} list");
+            for bound in [
+                997u64, 1_000, 1_003, 9_973, 9_974, 100_000, 999_983, 1_000_000,
+            ] {
+                let expect: Vec<u32> = all
+                    .iter()
+                    .copied()
+                    .filter(|&p| p != 2 && u64::from(p) <= bound)
+                    .collect();
+                assert_eq!(list.odd_primes_to(bound), expect, "bound {bound}");
+            }
+        }
+        assert_eq!(PrimeList::TenThousand.odd_primes_to(1_000).len(), 167);
+        assert_eq!(PrimeList::TenThousand.odd_primes_to(10_000).len(), 1_228);
+        assert_eq!(PrimeList::Million.odd_primes_to(100_000).len(), 9_591);
+        assert_eq!(PrimeList::Million.odd_primes_to(1_000_000).len(), 78_497);
+    }
 
     /// The π counts pinned at the standard sizes — every decimal decade to a million and
     /// the powers of two at 20 and 24 bits, the latter spanning several segments.

@@ -1,7 +1,7 @@
 `dashu-extras` is a workspace of higher-level numeric crates built on the published `dashu-*` crates.
 Current members: `dashu-ball` (ball/interval arithmetic), `dashu-ntheory` (elementary number
 theory — primality testing, integer factorization, the squarefree part, the prime sieve,
-the batch remainders and the batch modular inversion; complete, and the
+the neighboring primes, the batch remainders and the batch modular inversion; complete, and the
 floor crate: no workspace dependency, no features), `dashu-poly` (polynomials, generic over an
 algebraic tier of coefficients),
 `dashu-algebraic` (exact real
@@ -21,9 +21,10 @@ with its full roadmap, both 2026-09; `dashu-algebraic`'s with stage Q and `dashu
 Final + Phase-2 P8, all 2026-10; `dashu-ntheory`'s with its Final stage and
 `dashu-quadratic`'s Phase 3, both 2026-12) — the
 records live in git history. What a closed plan still left open is kept in a `TODO.md` next to
-the sources (`ntheory/TODO.md`: the unscheduled surface and algorithm candidates, and the
-boundaries that are settled rather than deferred — check it before adding to that crate). The
-workspace-wide performance backlog lives in the repo-root `PERF.md`.
+the sources (`ntheory/TODO.md`: the unscheduled surface and algorithm candidates — an item
+leaves it as it lands — and the boundaries that are settled rather than deferred — check it
+before adding to that crate). The workspace-wide performance backlog lives in the repo-root
+`PERF.md`.
 
 ## Repo layout
 - Workspace root `Cargo.toml` wires the local core-dashu checkout at `../dashu` via `[patch.crates-io]`.
@@ -71,7 +72,22 @@ workspace-wide performance backlog lives in the repo-root `PERF.md`.
 - `is_probable_prime` is three-tier: trial division by the 25 primes below 100, then strong
   Miller–Rabin with the bases {2, 7, 61} through 2³² and the seven-base set {2, 325, 9375,
   28178, 450775, 9780504, 1795265022} through 2⁶⁴ — both *proven* ranges — and BPSW (strong
-  base-2 MR + strong Lucas–Selfridge, Selfridge's method-A parameters) beyond.
+  base-2 MR + strong Lucas–Selfridge, Selfridge's method-A parameters) beyond. The tiers
+  behind that trial division are `is_probable_prime_sieved`, for odd values above 97 already
+  known coprime to the primes below 100.
+- `next_prime` / `prev_prime` (`neighbors.rs`, 2026-12) — the least prime above a value and
+  the greatest below it, by `is_probable_prime`'s verdict: the odd candidates go to the test
+  one by one through 64 bits (measured: its trial division exits at the first divisor found —
+  a 2·3·5·7·11 wheel lands within 2% of the plain scan, and the primes below 100 as a
+  presieve 7% ahead at 64 bits, 14% behind at 32); above, a window of 256 odd candidates
+  beside the value is presieved by the odd primes up to a bound stepped by size — 10³ / 10⁴ /
+  10⁵ / 10⁶ through 160 / 512 / 1 280 bits and beyond — one read-only, allocation-free word
+  remainder per prime (`&n % p`, dashu-int's `rem_by_word`), division-free marking off the
+  residue of the window's *lowest* number, the residues handed window to window, and the
+  survivors through `is_probable_prime_sieved`. The tiers sit at the measured crossovers
+  (about 145, 500 and 1 200 bits); `neighbors.rs`'s ignored `timings` probe is the standing
+  measurement. The lists are the kept `PrimeList`s of `primes.rs` (the primes up to 10 000
+  and up to 1 000 000, each sieved once; `factor_pm1` shares the first).
 - The kernels run in Montgomery form: one `MontgomeryRepr` per call, `pow`/`sqr` on the ring
   elements — no `&x * &x % n`.
 - The factorization entry points share one pipeline (`factor.rs`): trial division by the
