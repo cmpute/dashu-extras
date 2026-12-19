@@ -86,8 +86,20 @@ pub fn is_probable_prime(n: &UBig) -> bool {
             return false;
         }
     }
-    // n is odd and > 97 from here on, and above every base of its tier: below 100 on the
-    // 32-bit tier, below 2³² on the others.
+    is_probable_prime_sieved(n)
+}
+
+/// The Miller–Rabin and Lucas tiers for odd `n > 97` sharing no factor with the primes below
+/// 100 — the trial division already done, by [`is_probable_prime`]'s own loop or by the
+/// window sieve behind [`crate::next_prime`] / [`crate::prev_prime`], whose survivors it saves
+/// from repeating it.
+pub(crate) fn is_probable_prime_sieved(n: &UBig) -> bool {
+    debug_assert!(
+        *n > UBig::from(97u8) && n.bit(0) && SMALL_PRIMES[1..].iter().all(|&p| n % p != 0),
+        "odd, above 97 and coprime to the primes below 100"
+    );
+    // n is odd and > 97, and above every base of its tier: below 100 on the 32-bit tier,
+    // below 2³² on the others.
     let ring = MontgomeryRepr::new(n.clone());
     let n_minus_1 = n - UBig::from(1u8);
     let s = n_minus_1.trailing_zeros().expect("n is odd");
@@ -105,6 +117,22 @@ pub fn is_probable_prime(n: &UBig) -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// The tiers behind the trial division agree with the whole test on every odd value above
+    /// 97 that survives it — the shape [`super::is_probable_prime_sieved`] receives.
+    #[test]
+    fn sieved_tiers_match_the_whole_test() {
+        let flags = sieve(100_000);
+        for (n, &is_p) in flags.iter().enumerate().skip(98) {
+            if n % 2 == 1 && SMALL_PRIMES[1..].iter().all(|&p| n as u64 % p != 0) {
+                assert_eq!(
+                    is_probable_prime_sieved(&UBig::from(n as u64)),
+                    is_p,
+                    "the sieved tiers disagree with the sieve at {n}"
+                );
+            }
+        }
+    }
 
     /// The first odd prime at least `v` — the test vehicle for shaped composites.
     pub(crate) fn prime_near(v: u64) -> UBig {

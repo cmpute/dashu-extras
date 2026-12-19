@@ -1,13 +1,11 @@
 //! `factor` — the canonical prime factorization, and the engines behind it.
 
-use std::sync::OnceLock;
-
 use dashu_base::{BitTest, Gcd, SquareRootRem};
 use dashu_int::{UBig, Word, monty::MontgomeryRepr};
 use rand::{Rng, SeedableRng, rngs::Xoshiro256PlusPlus};
 
 use crate::primality::{SMALL_PRIMES, is_probable_prime};
-use crate::primes::primes_up_to;
+use crate::primes::PrimeList;
 use crate::rho::pollard_rho_split;
 use crate::siqs::siqs_split;
 
@@ -349,10 +347,12 @@ fn pm1_split(n: &UBig) -> Option<UBig> {
     debug_assert!(n % 2u8 == 1 && n > &UBig::from(97u16 * 97));
     let ring = MontgomeryRepr::new(n.clone());
     let mut a = ring.reduce(2u8);
-    for q in pm1_primes() {
+    // The kept list covers exactly the primes up to `PM1_B1`.
+    for &q in PrimeList::TenThousand.get() {
         // The prime powers of `q` up to the bound are what `lcm(1..=PM1_B1)` carries.
-        let mut qp = *q;
-        while let Some(next) = qp.checked_mul(*q) {
+        let q = u64::from(q);
+        let mut qp = q;
+        while let Some(next) = qp.checked_mul(q) {
             if next > PM1_B1 {
                 break;
             }
@@ -364,12 +364,6 @@ fn pm1_split(n: &UBig) -> Option<UBig> {
     // stays in range; a residue of one leaves gcd(0, n) = n — the stand-down above.
     let g = Gcd::gcd(&(a.residue() - UBig::ONE), n);
     (g > UBig::ONE && g < *n).then_some(g)
-}
-
-/// The primes up to [`PM1_B1`], sieved once and shared by every call.
-fn pm1_primes() -> &'static [u64] {
-    static PRIMES: OnceLock<Vec<u64>> = OnceLock::new();
-    PRIMES.get_or_init(|| primes_up_to(PM1_B1).iter().map(|&p| p as u64).collect())
 }
 
 /// Trial division: the primes below 100, then the odd numbers from 101 — each divided out

@@ -15,6 +15,8 @@
 //!
 //! - [`is_probable_prime`] — primality: *proven* through 64 bits by deterministic
 //!   Miller–Rabin, *probable* beyond by BPSW.
+//! - [`next_prime`] / [`prev_prime`] — the primes neighboring a value: the least prime above
+//!   it and the greatest below, each by [`is_probable_prime`]'s verdict.
 //! - [`factor`] — the canonical prime factorization: the primes ascending with their
 //!   exponents.
 //! - [`factor_td`] / [`factor_rho`] / [`factor_siqs`] — the same factorization by one engine
@@ -100,6 +102,8 @@ mod factor;
 mod lucas;
 /// One strong Miller–Rabin round.
 mod miller_rabin;
+/// The primes neighboring a value — `next_prime` / `prev_prime`.
+mod neighbors;
 /// The primality entry point and its three-tier dispatch.
 mod primality;
 /// The segmented prime sieve, and the primorial.
@@ -116,6 +120,7 @@ pub use batch::{
     remainder_levels, remainder_tree, remainder_tree_pieces, step_level,
 };
 pub use factor::{factor, factor_fermat, factor_pm1, factor_rho, factor_siqs, factor_td};
+pub use neighbors::{next_prime, prev_prime};
 pub use primality::is_probable_prime;
 pub use primes::{prime_segments, primes_up_to, primorial, primorial_segments};
 pub use squarefree::{is_squarefree, squarefree_part};
