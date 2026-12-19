@@ -162,7 +162,12 @@ workspace-wide performance backlog lives in the repo-root `PERF.md`.
 - Context-carrying coefficients (ℤ/n): `PolyInCtx<C>` owns the `Ring::Ctx` handle by value;
   algorithms are private kernels `(a: &[C], b: &[C], ctx: &C::Ctx)`. ℤ/n elements are `Ring +
   TryField` and nothing more — ℤ/p algorithms are `Result`-shaped (`NonInvertible`), never relying
-  on `Div`'s panic, and `IntegralDomain`/`Field` are deliberately withheld.
+  on `Div`'s panic, and `IntegralDomain`/`Field` are deliberately withheld. The evaluation and
+  monic-normalization surfaces follow the same shape: `eval` is the ctx-threaded
+  `eval_kern` (`Poly::eval_at` is the `Ctx = ()` call of the same loop), `monic` probes one
+  lc inversion and fails with the bare `NonInvertible` — the caller recovers
+  `gcd(lc, modulus)` itself from the borrowed `lc()`/`ctx()`, which is how composite-modulus
+  consumers detect a composite `n` (issue #4).
 - Canonical outputs: GCDs/factors primitive with positive lc over ℤ, monic over fields and
   ℤ/p; the 𝔽_p root lists come out sorted by residue. Randomized factorization
   (Cantor–Zassenhaus) is deterministic by default (seed from the coefficients); the `rand`

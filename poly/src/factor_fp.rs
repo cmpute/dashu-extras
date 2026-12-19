@@ -146,16 +146,6 @@ fn nonconstant<C: TryField>(p: &PolyInCtx<C>) -> bool {
     p.degree().is_some_and(|d| d > 0)
 }
 
-/// The monic associate (the leading coefficient is a unit over 𝔽_p; a non-unit probe fails).
-fn monic<C: TryField>(f: &PolyInCtx<C>) -> Result<PolyInCtx<C>, NonInvertible> {
-    let lc = f.lc().expect("nonzero polynomial");
-    if lc.is_one() {
-        return Ok(f.clone());
-    }
-    let inv = TryField::inv_in(lc, f.ctx()).ok_or(NonInvertible)?;
-    Ok(f.mul_scalar(&inv))
-}
-
 /// Unwraps a pipeline exact division: over the assumed-prime modulus the divisor is a monic
 /// gcd factor and division is exact; `None` means the pipeline lost exactness (the caller's
 /// modulus is not prime), reported as the tier's `NonInvertible` failure.
@@ -438,7 +428,10 @@ impl<C: FpCoefficient> PolyInCtx<C> {
     ///
     /// Same contract as `factor_fp` on input shape (nonzero, made monic internally).
     pub fn squarefree_fp(&self) -> Result<Vec<(Self, usize)>, NonInvertible> {
-        let f = monic(self)?;
+        if self.is_zero() {
+            panic!("squarefree factorization of the zero polynomial");
+        }
+        let f = self.monic()?;
         if f.degree().is_none_or(|d| d == 0) {
             return Ok(Vec::new());
         }
@@ -487,7 +480,7 @@ impl<C: FpCoefficient> PolyInCtx<C> {
         if self.is_zero() {
             panic!("factorization of the zero polynomial");
         }
-        let f = monic(self)?;
+        let f = self.monic()?;
         if f.degree() == Some(0) {
             return Ok(Vec::new());
         }
