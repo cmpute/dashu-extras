@@ -54,10 +54,16 @@ crate root:
   (`remainder_levels` / `step_level` / `node_residue`) are public too, for driving the walk
   level by level — each level's divisions as one batch, the shape that fills a thread pool
   evenly.
+- `invert_batch(&[UBig], &UBig)` — the modular inverses of many elements under one modulus,
+  one extended gcd plus three multiplications per element, with the exact `gcd(element,
+  modulus)` carried out for the elements that have no inverse.
 
 Everything is deterministic — fixed bases and parameters, value-derived seeds (the rho
 constants, the sieve's polynomial groups), bit-identical across runs. Operations on ℤ/n (modular powering, the Jacobi symbol, the modular square root)
-are `dashu-int`'s, on its `Reduced` and `Montgomery` ring elements, and are not wrapped here.
+are `dashu-int`'s, on its `Reduced` and `Montgomery` ring elements, and are not wrapped here;
+the batch shape over plain values is — `invert_batch` is the first of that family (the
+product and remainder trees are its planned followers), running on `dashu-int`'s rings
+internally without exposing ring types.
 
 The dividing line of the workspace: the statements about ℤ live here, and a structure's own
 factorization lives with the structure — `IntPoly::factor` in `dashu-poly`,

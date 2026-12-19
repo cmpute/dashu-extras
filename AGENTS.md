@@ -1,7 +1,7 @@
 `dashu-extras` is a workspace of higher-level numeric crates built on the published `dashu-*` crates.
 Current members: `dashu-ball` (ball/interval arithmetic), `dashu-ntheory` (elementary number
-theory — primality testing, integer factorization, the squarefree part, the prime sieve and
-the batch remainders; complete, and the
+theory — primality testing, integer factorization, the squarefree part, the prime sieve,
+the batch remainders and the batch modular inversion; complete, and the
 floor crate: no workspace dependency, no features), `dashu-poly` (polynomials, generic over an
 algebraic tier of coefficients),
 `dashu-algebraic` (exact real
@@ -54,7 +54,10 @@ workspace-wide performance backlog lives in the repo-root `PERF.md`.
 ## dashu-ntheory specifics
 - The statements about ℤ — primality, factorization, the squarefree part — live here. The
   operations on ℤ/n they rest on (modular powering, the Jacobi symbol, the modular square
-  root) are `dashu-int`'s, on `Reduced`/`Montgomery`, and are never wrapped here. No features
+  root) are `dashu-int`'s, on `Reduced`/`Montgomery`, and are never wrapped here — the
+  exception being the *batch* algorithms over plain values, which run on those rings
+  internally without exposing ring types (`invert_batch` in `batch.rs`, 2026-12, is the
+  first; the product/remainder trees of `PERF.md` #3 are its planned followers). No features
   and no workspace dependency: `dashu-poly` and `dashu-quadratic` depend on this crate, never
   the reverse. (A feature-gated reverse edge is not an option — cargo rejects the cycle even
   when the feature is off.)
