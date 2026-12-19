@@ -12,9 +12,14 @@ The numbering runs through the whole file, for cross-references.
 
 Additions to the crate root's free functions:
 
-1. **Prime generation — `next_prime` / `prev_prime`.** With `is_probable_prime` public
-   these are a short candidate scan for any caller (2, then the odd numbers, skipping the
-   multiples of the small primes). Nothing in the workspace asks yet.
+1. **Prime generation — `next_prime` / `prev_prime`.** Landed (2026-12): the least prime
+   above a value and the greatest below it. Through 64 bits the odd candidates step straight
+   to `is_probable_prime`; above, a window of 256 odd candidates is presieved by the primes
+   up to a bound stepped by size (10³ / 10⁴ / 10⁵ / 10⁶ through 160 / 512 / 1 280 bits and
+   beyond, the crossovers measured — `neighbors.rs`'s `timings` probe is the standing
+   measurement), and the survivors go to the test's tiers without a second trial division.
+   What stays open: a bound beyond 10⁶ for the sizes where another decade pays (it removes
+   about an eighth of the survivors for ten times the residues), and word-sized entries (#5).
 2. **A `Factorization` type with multiplicative-function queries** — `radical`,
    `euler_totient`, divisor counts and sums, the Möbius function. Later, once there are
    queries that justify the type: today every consumer iterates `factor`'s
@@ -53,7 +58,7 @@ Additions to the crate root's free functions:
    companions. The crate's own prime lists run on it now (`factor_pm1`'s stage-one primes
    and the quadratic sieve's factor base); `factor_over_z`'s good-prime scan in
    `dashu-poly` stays on `is_probable_prime`, a handful of tiny candidates. Bulk *generation*
-   beyond the list — `next_prime` / `prev_prime` (#1) — stays open.
+   beyond the list is `next_prime` / `prev_prime` (#1, landed).
 10. **The heavier factoring engines** — ECM, the sieve's next steps (block and bucket
     sieving, several large primes, MPQS, NFS at the asymptotic end), the batch gcd half of
     batch cofactor handling: `PERF.md`, dashu-ntheory #1–3 (the trial-division half of #3
