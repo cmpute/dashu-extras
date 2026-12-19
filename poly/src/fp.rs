@@ -387,7 +387,8 @@ impl<C: FpCoefficient> FpPoly<C> {
         }
     }
 
-    /// The formal derivative `d(self)/dx`.
+    /// The formal derivative `d(self)/dx`: the zero polynomial for the zero polynomial and
+    /// for a constant.
     pub fn derivative(&self) -> Self {
         Self {
             inner: self.inner.derivative(),
@@ -954,6 +955,8 @@ mod tests {
             shifted.add_scalar_assign(&c);
             assert_eq!(shifted, f.add(&fp.constant(c.clone())));
             assert_eq!(f.derivative().inner(), &f.inner().derivative());
+            assert_eq!(fp.zero().derivative(), fp.zero());
+            assert_eq!(fp.constant(ring.reduce(9)).derivative(), fp.zero());
             let x = ring.reduce(5);
             assert_eq!(f.eval(&x), f.inner().eval(&x));
 

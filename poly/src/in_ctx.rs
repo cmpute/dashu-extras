@@ -342,11 +342,16 @@ impl<C: Ring> PolyInCtx<C> {
     }
 
     /// The formal derivative `d(self)/dx`: `Σ (i+1)·c_{i+1}·x^i`, with the index weight built
-    /// in the ring (double-and-add — no `Mul<primitive>` assumption).
+    /// in the ring (double-and-add — no `Mul<primitive>` assumption). The zero polynomial and
+    /// the constants derive to the zero polynomial.
     pub fn derivative(&self) -> Self {
         debug_assert!(self.poly.is_normal());
         let ctx = &self.ctx;
-        let out = self.poly.coeffs[1..]
+        let out = self
+            .poly
+            .coeffs
+            .get(1..)
+            .unwrap_or(&[])
             .iter()
             .enumerate()
             .map(|(i, c)| c.clone() * &coeff_weight_in(i + 1, ctx))
@@ -742,8 +747,10 @@ mod tests {
         let f = mp(&ring, &[6, 4, 1, 2]);
         assert_eq!(residues(&f.derivative()), vec![4, 2, 6]);
 
-        // The derivative of a constant is zero, mod anything.
+        // The derivative of a constant is zero, mod anything — and so is the zero
+        // polynomial's own.
         assert!(mp(&ring, &[3]).derivative().is_zero());
+        assert!(mp(&ring, &[]).derivative().is_zero());
 
         // d/dx x^p = p·x^(p−1) = 0 (mod p) — the inseparable degenerate case Stage 11
         // detects via f′ == 0.
