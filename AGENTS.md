@@ -168,6 +168,15 @@ workspace-wide performance backlog lives in the repo-root `PERF.md`.
   lc inversion and fails with the bare `NonInvertible` — the caller recovers
   `gcd(lc, modulus)` itself from the borrowed `lc()`/`ctx()`, which is how composite-modulus
   consumers detect a composite `n` (issue #4).
+- The certified prime-field surface (`fp`: `FpRing<C>`/`FpPoly<C>`, PERF #7) is a wrapper, not
+  a second implementation: `FpRing::new` runs `is_probable_prime` **once per modulus** — never
+  per polynomial — and every `FpPoly` descends from the ring (its constructors, `adopt`, or
+  the result of an operation), which is what makes division, gcd and factorization infallible
+  on it: each is the `TryField` kernel with the impossible error removed, so surface, not
+  speed. "Certified" is a `dashu-ntheory` probable prime; a composite that passes BPSW turns
+  the `expect`s into panics, by contract. No `Deref` to `PolyInCtx` — the `Result`-shaped
+  methods would come through it and the two surfaces would mix on one value; `inner()`/
+  `into_inner()` are the explicit ways out.
 - Canonical outputs: GCDs/factors primitive with positive lc over ℤ, monic over fields and
   ℤ/p; the 𝔽_p root lists come out sorted by residue. Randomized factorization
   (Cantor–Zassenhaus) is deterministic by default (seed from the coefficients); the `rand`

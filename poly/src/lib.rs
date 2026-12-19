@@ -23,6 +23,9 @@
 //! GCD family (monic Euclid with `lcm`/`xgcd`, fraction-free PRS over ℤ), resultant and
 //! discriminant, Yun squarefree decomposition; `PolyInCtx`/`ModPoly` over ℤ/n with
 //! `Result`-shaped division and inversion, Horner evaluation and monic normalization;
+//! `FpRing`/`FpPoly`, the certified prime-field surface — the modulus passes
+//! `is_probable_prime` once per ring, and division, gcd and factorization are infallible
+//! on it;
 //! factorization over 𝔽_p (Cantor–Zassenhaus) and ℤ
 //! (Hensel + recombination); Sturm sequences, real-root isolation and exact comparison;
 //! validated evaluation and ball-certified roots; and the float tier with complex root
@@ -73,6 +76,10 @@
 /// `Poly<C>` keeps a single spelling everywhere.
 pub const POLY_INLINE_CAP: usize = 4;
 
+/// The certified prime-field surface: `FpRing`/`FpPoly` — 𝔽_p as a ring whose modulus
+/// passed `is_probable_prime`, with polynomials whose division, gcd and factorization are
+/// infallible.
+pub mod fp;
 /// Polynomials over context-carrying coefficients (ℤ/n): `PolyInCtx`/`ModPoly`.
 pub mod in_ctx;
 /// The `poly![a, b, c]` construction macro (ascending coefficient list).

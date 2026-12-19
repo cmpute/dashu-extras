@@ -28,11 +28,12 @@ In rough value order:
 6. **Modular resultant** — the same CRT dispatch on the resultant side (switch above the
    heuristic thresholds, e.g. `deg g > 144` or `deg³·(bits₁+bits₂) > 6·10⁶`); today one
    subresultant chain runs on the raw inputs.
-7. **A certified-prime ℤ/p polynomial surface** — treating ℤ/n as a field when the modulus
-   is certainly prime: the constructor runs `dashu_ntheory::is_probable_prime`, and
-   division, gcd and factorization over ℤ/p are infallible on it, instead of
-   `Result`-shaped through `TryField`. It buys surface, not speed — the `TryField` kernels
-   already match the `Field` ones.
+7. **A certified-prime ℤ/p polynomial surface** — **landed** (2026-12, with issue #6's root
+   finding): `FpRing`/`FpPoly` in `poly/src/fp.rs`. The ring constructor runs
+   `dashu_ntheory::is_probable_prime` once per modulus, and division, gcd and factorization
+   are infallible on the polynomials built from it, instead of `Result`-shaped through
+   `TryField`. It bought surface, not speed, as predicted: every method is the `TryField`
+   kernel with the impossible error removed.
 8. **Primitive-form kernel for `Poly<RBig>`** behind a newtype (integer coefficients +
    common denominator, clearing the per-coefficient gcd churn) — the classic
    rational-tier representation.

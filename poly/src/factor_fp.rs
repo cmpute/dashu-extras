@@ -40,10 +40,12 @@ use crate::ring::{NonInvertible, Ring, TryField};
 
 /// The prime-field adapter: what the ℤ/p factorization pipeline needs from a coefficient
 /// beyond [`TryField`] — a canonical byte view (seed derivation), word-shaped construction
-/// (random draws), and the characteristic itself (Frobenius exponents, deflation).
+/// (random draws), the characteristic itself (Frobenius exponents, deflation), and the three
+/// operations every root formula stands on: powering, the square root and the reduction of
+/// an arbitrary integer.
 ///
 /// Implemented for both dashu-int backends ([`Reduced`] and [`Montgomery`]); the impls are
-/// one-liners over their public `residue()`/`reduce()`/`modulus()` surfaces.
+/// one-liners over their public `residue()`/`reduce()`/`modulus()`/`pow()`/`sqrt()` surfaces.
 pub trait FpCoefficient: TryField {
     /// Folds this coefficient's canonical residue (little-endian magnitude bytes) into the
     /// seed accumulator, one `splitmix64` round per byte.
@@ -60,6 +62,19 @@ pub trait FpCoefficient: TryField {
     /// The canonical residue as an unsigned integer in `[0, p)` — the total order used
     /// to sort root lists into a deterministic output order.
     fn residue_ubig(&self) -> UBig;
+
+    /// The ring element congruent to the integer `x` — the reduction of an arbitrary
+    /// precision value, where [`from_word`](Self::from_word) covers the machine-word draws.
+    fn from_ubig(x: UBig, ctx: &Self::Ctx) -> Self;
+
+    /// `x^exp` in the ring `ctx` designates — dashu-int's modular powering, the base of
+    /// every root formula here.
+    fn pow_in(x: &Self, exp: &UBig, ctx: &Self::Ctx) -> Self;
+
+    /// A square root of `x` in the ring `ctx` designates, or `None` when `x` is a
+    /// quadratic non-residue — dashu-int's own `sqrt` (closed forms by the modulus's
+    /// residue class, Tonelli–Shanks beyond), through the backend-blind spelling.
+    fn sqrt_in(x: &Self, ctx: &Self::Ctx) -> Option<Self>;
 }
 
 impl FpCoefficient for Reduced<'_> {
@@ -79,6 +94,18 @@ impl FpCoefficient for Reduced<'_> {
 
     fn residue_ubig(&self) -> UBig {
         self.residue()
+    }
+
+    fn from_ubig(x: UBig, ctx: &Self::Ctx) -> Self {
+        (*ctx).reduce(x)
+    }
+
+    fn pow_in(x: &Self, exp: &UBig, _ctx: &Self::Ctx) -> Self {
+        x.pow(exp)
+    }
+
+    fn sqrt_in(x: &Self, _ctx: &Self::Ctx) -> Option<Self> {
+        x.sqrt()
     }
 }
 
@@ -100,6 +127,18 @@ impl FpCoefficient for Montgomery<'_> {
     fn residue_ubig(&self) -> UBig {
         self.residue()
     }
+
+    fn from_ubig(x: UBig, ctx: &Self::Ctx) -> Self {
+        (*ctx).reduce(x)
+    }
+
+    fn pow_in(x: &Self, exp: &UBig, _ctx: &Self::Ctx) -> Self {
+        x.pow(exp)
+    }
+
+    fn sqrt_in(x: &Self, _ctx: &Self::Ctx) -> Option<Self> {
+        x.sqrt()
+    }
 }
 
 /// One `splitmix64` round folding `x` into the accumulator (the pinned seed mixer).
@@ -109,7 +148,7 @@ fn mix64(acc: &mut u64, x: u64) {
 }
 
 /// The `splitmix64` stream step: advances `state` and returns the draw.
-fn splitmix64(state: &mut u64) -> u64 {
+pub(crate) fn splitmix64(state: &mut u64) -> u64 {
     *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
     let mut z = *state;
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -119,7 +158,7 @@ fn splitmix64(state: &mut u64) -> u64 {
 
 /// The pinned seed derivation: degree, then each coefficient's residue bytes
 /// little-endian, folded by [`mix64`] — deterministic across platforms and versions.
-fn seed_from<C: FpCoefficient>(f: &PolyInCtx<C>) -> u64 {
+pub(crate) fn seed_from<C: FpCoefficient>(f: &PolyInCtx<C>) -> u64 {
     let mut acc = f.degree().map_or(0, |d| d as u64);
     for c in f.coeffs() {
         c.seed_fold(&mut acc);
@@ -462,7 +501,7 @@ impl<C: FpCoefficient> PolyInCtx<C> {
 
     /// `gcd(self, x^p − x)`: the squarefree product of the linear factors, made monic.
     /// Returns the constant 1 when there are no roots in 𝔽_p.
-    fn linear_part(&self, p: &UBig) -> Result<Self, NonInvertible> {
+    pub(crate) fn linear_part(&self, p: &UBig) -> Result<Self, NonInvertible> {
         if self.is_zero() {
             panic!("roots of the zero polynomial");
         }
@@ -476,7 +515,7 @@ impl<C: FpCoefficient> PolyInCtx<C> {
 
     /// The engine under [`factor_fp`](Self::factor_fp) with an explicit seed — the `rand`
     /// feature's entry point passes entropy here.
-    fn factor_fp_seeded(&self, rng: u64) -> Result<Vec<(Self, usize)>, NonInvertible> {
+    pub(crate) fn factor_fp_seeded(&self, rng: u64) -> Result<Vec<(Self, usize)>, NonInvertible> {
         if self.is_zero() {
             panic!("factorization of the zero polynomial");
         }
@@ -502,7 +541,7 @@ impl<C: FpCoefficient> PolyInCtx<C> {
 /// The distinct roots of a squarefree product of linear factors (the shared core of
 /// [`roots_fp`](PolyInCtx::roots_fp) and its entropy-taking twin): EDF at degree 1, then
 /// `r = −c₀` of each monic linear factor, sorted by residue.
-fn roots_of_linear_part<C: FpCoefficient>(
+pub(crate) fn roots_of_linear_part<C: FpCoefficient>(
     g: &PolyInCtx<C>,
     p: &UBig,
     mut rng: u64,
