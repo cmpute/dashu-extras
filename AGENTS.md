@@ -1,7 +1,7 @@
 `dashu-extras` is a workspace of higher-level numeric crates built on the published `dashu-*` crates.
 Current members: `dashu-ball` (ball/interval arithmetic), `dashu-ntheory` (elementary number
-theory — primality testing, integer factorization, the squarefree part, the prime sieve and
-the batch remainders; complete, and the
+theory — primality testing, integer factorization, the squarefree part, the prime sieve,
+the batch remainders and the batch modular inversion; complete, and the
 floor crate: no workspace dependency, no features), `dashu-poly` (polynomials, generic over an
 algebraic tier of coefficients),
 `dashu-algebraic` (exact real
@@ -54,7 +54,15 @@ workspace-wide performance backlog lives in the repo-root `PERF.md`.
 ## dashu-ntheory specifics
 - The statements about ℤ — primality, factorization, the squarefree part — live here. The
   operations on ℤ/n they rest on (modular powering, the Jacobi symbol, the modular square
-  root) are `dashu-int`'s, on `Reduced`/`Montgomery`, and are never wrapped here. No features
+  root) are `dashu-int`'s, on `Reduced`/`Montgomery`, and are never wrapped here — the
+  exception being the *batch* algorithms over plain values (the product/remainder trees
+  and `invert_batch`, both in `batch.rs`, 2026-12), the inversion dispatched over
+  `dashu-int`'s two rings internally, no ring types exposed — `MONTY_MIN_BITS` is pinned
+  to never-Montgomery by the crossover measurement (the values boundary costs it two
+  multiplications per element against a ring-method advantage that peaks at 27% and
+  turns negative from 16 384 bits), waiting for the SIMD-accelerated Montgomery to move
+  one constant (`examples/invert_batch_bench.rs`'s crossover section is the standing
+  measurement). No features
   and no workspace dependency: `dashu-poly` and `dashu-quadratic` depend on this crate, never
   the reverse. (A feature-gated reverse edge is not an option — cargo rejects the cycle even
   when the feature is off.)
@@ -96,7 +104,7 @@ workspace-wide performance backlog lives in the repo-root `PERF.md`.
   Hensel 2-adic exact division in place, `Some(0)` when the factor does not divide — never
   `div_rem_assign`, which stores the quotient even on an inexact division and turns the
   divisibility loop into an unbounded one.
-- The prime sieve and the batch remainders (`primes.rs` / `batch.rs`): `prime_segments` is
+- The prime sieve and the batch remainders (`primes.rs`, and the trees half of `batch.rs`): `prime_segments` is
   the segmented, odd-only Eratosthenes — `2¹⁹` numbers a segment (one bit per odd number,
   32 KiB of flags whatever the limit), the base primes ≤ `√limit` from a small monolithic
   sieve, every yielded vector nonempty, `2` first. The batch shapes are a balanced product

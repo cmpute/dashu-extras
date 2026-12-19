@@ -38,10 +38,15 @@
 //!   against many moduli at once: the batch trial division of a product-tree descent, whole
 //!   or by pieces — with the descent's own primitives ([`remainder_levels`], [`step_level`],
 //!   [`node_residue`]) public for consumers that drive it level by level.
+//! - [`invert_batch`] — the modular inverses of many elements under one modulus in one
+//!   call: one extended gcd plus three multiplications per element, and the exact gcd
+//!   for the elements that have no inverse.
 //!
 //! The statements about ℤ are this crate's. The operations on ℤ/n that they rest on —
 //! modular powering, the Jacobi symbol, the modular square root — are `dashu-int`'s, on its
-//! `Reduced` and `Montgomery` ring elements, and are not wrapped here. A structure's own
+//! `Reduced` and `Montgomery` ring elements, and are not wrapped here. What is this crate's
+//! is the *batch* shape over plain values — the product/remainder trees and [`invert_batch`]
+//! — running on `dashu-int`'s rings internally without exposing ring types. A structure's own
 //! factorization lives with the structure — `IntPoly::factor` in `dashu-poly`,
 //! `QuadraticInteger::factor` in `dashu-quadratic` — built on this crate.
 //!
@@ -86,7 +91,8 @@
 #![deny(clippy::dbg_macro)]
 #![deny(clippy::let_underscore_must_use)]
 
-/// The balanced products and the batch remainders — product-tree trial division.
+/// The batch tools over plain integers — the product/remainder trees, and the batch
+/// modular inversion.
 mod batch;
 /// The canonical prime factorization, and the engines behind it.
 mod factor;
@@ -106,8 +112,8 @@ mod siqs;
 mod squarefree;
 
 pub use batch::{
-    batch_remainders, node_residue, product, product_tree, remainder_levels, remainder_tree,
-    remainder_tree_pieces, step_level,
+    Inversion, batch_remainders, invert_batch, node_residue, product, product_tree,
+    remainder_levels, remainder_tree, remainder_tree_pieces, step_level,
 };
 pub use factor::{factor, factor_fermat, factor_pm1, factor_rho, factor_siqs, factor_td};
 pub use primality::is_probable_prime;
