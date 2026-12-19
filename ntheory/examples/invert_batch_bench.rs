@@ -20,8 +20,9 @@ use rand::{RngExt, SeedableRng, rngs::Xoshiro256PlusPlus};
 const BITS: &[usize] = &[128, 1024, 4096];
 /// Batch sizes of the measurement.
 const BATCH: &[usize] = &[2, 8, 32, 256];
-/// Bit sizes straddling the dispatch crossover (`MONTY_MIN_BITS` in `batch.rs`).
-const CROSSOVER_BITS: &[usize] = &[384, 512, 768, 1024, 1536, 2048];
+/// Bit sizes of the dispatch-arbitration measurement, from the small end to where a
+/// reversal would have to show if it ever happens.
+const CROSSOVER_BITS: &[usize] = &[512, 1024, 2048, 4096, 8192, 16384, 32768];
 /// The pool of random units each modulus draws its batches from.
 const UNITS: usize = 256;
 const SEED: u64 = 0x5EED_FA11;

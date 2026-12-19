@@ -27,11 +27,13 @@
 //! every bad one its exact gcd.
 //!
 //! The inversion runs on `dashu-int`'s Barrett ring and answers in plain values. The
-//! Montgomery ring's own batch is 15–27% cheaper where its multiplication wins, but the
-//! values shape adds one entry and one exit per element — in Montgomery form two
-//! multiplications, in the Barrett ring a remainder and a shift — and the form's
-//! advantage never covers that boundary (the crossover section of
-//! `examples/invert_batch_bench.rs` measures it at every size from 384 to 2 048 bits).
+//! Montgomery ring's own batch is cheaper where its multiplication wins — by 27% at
+//! 1 024 bits, its peak — but the values shape adds one entry and one exit per element,
+//! and in Montgomery form those conversions cost a multiplication each (in the Barrett
+//! ring, a remainder and a shift). The advantage never covers that boundary: measured
+//! from 512 to 32 768 bits, it decays past 8 192 and turns negative from 16 384, where
+//! even the Montgomery ring's own batch loses (the crossover section of
+//! `examples/invert_batch_bench.rs` is the standing measurement).
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
