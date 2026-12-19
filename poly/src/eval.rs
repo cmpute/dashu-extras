@@ -10,6 +10,20 @@
 use crate::poly::Poly;
 use crate::ring::Ring;
 
+/// Horner's rule over a coefficient slice, in the ring the context designates: the shared
+/// kernel of [`Poly::eval_at`] (the ctx-free `Ctx = ()` spelling) and
+/// [`PolyInCtx::eval`](crate::PolyInCtx::eval) (the ℤ/n handle threaded in) — the same
+/// loop, `acc = acc·x + c` from the top coefficient down, in whatever ring the context
+/// carries.
+pub(crate) fn eval_kern<C: Ring>(coeffs: &[C], x: &C, ctx: &C::Ctx) -> C {
+    let mut acc = C::zero_in(ctx);
+    for c in coeffs.iter().rev() {
+        acc *= x;
+        acc += c;
+    }
+    acc
+}
+
 impl<C: Ring<Ctx = ()>> Poly<C> {
     /// Horner evaluation into any accumulator type `V`: a number, a ball, or another
     /// polynomial (polynomial substitution — what [`Poly::compose`](Poly::compose) is made of).
@@ -34,10 +48,7 @@ impl<C: Ring<Ctx = ()>> Poly<C> {
     /// Evaluation at a point of the coefficient ring: the `V == C` convenience of
     /// [`Poly::eval_generic`].
     pub fn eval_at(&self, x: &C) -> C {
-        self.eval_generic(x, C::zero_in(&()), |mut acc, c| {
-            acc += c;
-            acc
-        })
+        eval_kern(&self.coeffs, x, &())
     }
 
     /// The composition `self ∘ other` = `self(other(x))` — `eval_generic` with `V = Poly<C>`

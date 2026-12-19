@@ -21,6 +21,7 @@ use dashu_int::modular::Reduced;
 
 use crate::add::{add_kern, neg_kern, sub_kern};
 use crate::div::div_rem_mod_kern;
+use crate::eval::eval_kern;
 use crate::gcd::{HGCD_MIN_LEN, gcd_hgcd, xgcd_hgcd};
 use crate::mul::mul_kern;
 use crate::poly::Poly;
@@ -355,6 +356,43 @@ impl<C: Ring> PolyInCtx<C> {
             ctx: self.ctx.clone(),
         }
     }
+
+    /// The polynomial evaluated at `x`: `Σ cᵢ·xⁱ` by Horner's rule, in the ring the context
+    /// designates. The zero polynomial evaluates to the ring's zero.
+    ///
+    /// `len` ring multiplications and one ring addition per coefficient — nothing
+    /// ring-specific beyond the [`Ring`] operator surface, which is why the ctx-free
+    /// [`Poly::eval_at`](crate::Poly::eval_at) is the same kernel (`eval_kern`). The
+    /// single-point primitive the subproduct-tree multipoint evaluation (`PERF.md` #2)
+    /// would build on. `x` must belong to the same ring instance as the coefficients (a
+    /// mismatch panics on the first operation, the documented runtime backstop).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use dashu_int::fast_div::ConstDivisor;
+    /// use dashu_int::UBig;
+    /// use dashu_poly::ModPoly;
+    ///
+    /// let ring = ConstDivisor::new(UBig::from(7u8));
+    /// // x² + 6 ≡ x² − 1: zero at x = ±1 (mod 7), and 2² + 6 = 10 ≡ 3 (mod 7).
+    /// let f = ModPoly::from_vec(&ring, vec![ring.reduce(6), ring.reduce(0), ring.reduce(1)]);
+    /// assert!(f.eval(&ring.reduce(1)).is_zero());
+    /// assert!(f.eval(&ring.reduce(6)).is_zero());
+    /// assert_eq!(f.eval(&ring.reduce(2)).residue(), UBig::from(3u8));
+    /// ```
+    pub fn eval(&self, x: &C) -> C {
+        debug_assert!(self.poly.is_normal());
+        eval_kern(&self.poly.coeffs, x, &self.ctx)
+    }
+}
+
+/// The inverse of the leading coefficient — the probe every monic normalization of this
+/// tier bottoms out in. `Err` exactly when that coefficient is a non-unit; the polynomial
+/// must be nonzero (`lc` is present).
+fn lc_inverse<C: TryField>(p: &PolyInCtx<C>) -> Result<C, NonInvertible> {
+    let lc = p.lc().expect("nonzero polynomial has an lc").clone();
+    TryField::inv_in(&lc, &p.ctx).ok_or(NonInvertible)
 }
 
 /// The ℤ/p-tier surface: division, inversion, Bézout and GCD — `Result`-shaped because a
@@ -414,8 +452,7 @@ impl<C: TryField> PolyInCtx<C> {
         if !self.is_zero() && !other.is_zero() && self.len().max(other.len()) >= HGCD_MIN_LEN {
             let (d, u, v) = xgcd_hgcd(&self.poly.coeffs, &other.poly.coeffs, &self.ctx)?;
             let d = Self::from_vec(self.ctx.clone(), d);
-            let lc = d.lc().expect("nonzero gcd of nonzero inputs").clone();
-            let inv_lc = TryField::inv_in(&lc, &self.ctx).ok_or(NonInvertible)?;
+            let inv_lc = lc_inverse(&d)?;
             return Ok((
                 d.mul_scalar(&inv_lc),
                 Self::from_vec(self.ctx.clone(), u).mul_scalar(&inv_lc),
@@ -447,8 +484,7 @@ impl<C: TryField> PolyInCtx<C> {
         }
         // Scale the triple monic — one probed inversion, applied to all three, preserves
         // u·f + v·g == g exactly.
-        let lc = r0.lc().expect("nonzero poly has an lc").clone();
-        let inv_lc = TryField::inv_in(&lc, &self.ctx).ok_or(NonInvertible)?;
+        let inv_lc = lc_inverse(&r0)?;
         Ok((
             r0.mul_scalar(&inv_lc),
             s0.mul_scalar(&inv_lc),
@@ -473,9 +509,7 @@ impl<C: TryField> PolyInCtx<C> {
             if g.is_zero() {
                 return Ok(g);
             }
-            let lc = g.lc().expect("nonzero poly has an lc").clone();
-            let inv_lc = TryField::inv_in(&lc, &self.ctx).ok_or(NonInvertible)?;
-            return Ok(g.mul_scalar(&inv_lc));
+            return g.monic();
         }
         let mut r0 = self.clone();
         let mut r1 = other.clone();
@@ -487,9 +521,59 @@ impl<C: TryField> PolyInCtx<C> {
         if r0.is_zero() {
             return Ok(r0);
         }
-        let lc = r0.lc().expect("nonzero poly has an lc").clone();
-        let inv_lc = TryField::inv_in(&lc, &self.ctx).ok_or(NonInvertible)?;
-        Ok(r0.mul_scalar(&inv_lc))
+        r0.monic()
+    }
+
+    /// The monic associate: `self` scaled by the inverse of the leading coefficient — the
+    /// canonical form this tier's [`gcd_mod`](Self::gcd_mod)/[`xgcd_mod`](Self::xgcd_mod)
+    /// outputs already carry, exposed as one step of that existing path. The zero
+    /// polynomial maps to zero (the same convention as `gcd_mod`), and a leading
+    /// coefficient that is already one returns the polynomial unchanged.
+    ///
+    /// Fails with [`NonInvertible`] when the leading coefficient is a non-unit (e.g. a zero
+    /// divisor of a composite modulus) — and since only `&self` is borrowed, the caller
+    /// still holds both the failing coefficient ([`lc`](Self::lc)) and the ring
+    /// ([`ctx`](Self::ctx)): over a composite modulus, `gcd(lc, modulus)` names a nontrivial
+    /// factor. Composite-`n` root finding detects a composite through exactly this failure.
+    ///
+    /// # Examples
+    ///
+    /// Over 𝔽₇ every nonzero leading coefficient is a unit:
+    ///
+    /// ```
+    /// use dashu_int::fast_div::ConstDivisor;
+    /// use dashu_int::UBig;
+    /// use dashu_poly::ModPoly;
+    ///
+    /// let ring = ConstDivisor::new(UBig::from(7u8));
+    /// let f = ModPoly::from_vec(&ring, vec![ring.reduce(4), ring.reduce(2)]); // 2x + 4
+    /// let m = f.monic().unwrap();
+    /// assert_eq!(
+    ///     m.iter().map(|c| c.residue()).collect::<Vec<_>>(),
+    ///     vec![UBig::from(2u8), UBig::ONE] // x + 2
+    /// );
+    /// ```
+    ///
+    /// Over a composite modulus the failure carries a factor of `n`:
+    ///
+    /// ```
+    /// use dashu_base::Gcd;
+    /// use dashu_int::fast_div::ConstDivisor;
+    /// use dashu_int::UBig;
+    /// use dashu_poly::{ModPoly, NonInvertible};
+    ///
+    /// let ring = ConstDivisor::new(UBig::from(10403u32)); // 101 · 103
+    /// let f = ModPoly::from_vec(&ring, vec![ring.reduce(1), ring.reduce(103)]);
+    /// assert_eq!(f.monic(), Err(NonInvertible));
+    /// let lc = f.lc().unwrap();
+    /// assert_eq!(lc.residue().gcd(&lc.modulus()), UBig::from(103u8)); // a factor of 10403
+    /// ```
+    pub fn monic(&self) -> Result<Self, NonInvertible> {
+        debug_assert!(self.poly.is_normal());
+        if self.is_zero() || self.lc().is_some_and(|lc| lc.is_one()) {
+            return Ok(self.clone());
+        }
+        Ok(self.mul_scalar(&lc_inverse(self)?))
     }
 
     /// The inverse of `self` modulo `modulus`: the `u` with `u·self ≡ 1 (mod modulus)`, or
@@ -876,5 +960,209 @@ mod tests {
         let (d, u, v) = f.xgcd_mod(&g).unwrap();
         assert!(d.lc().unwrap().is_one());
         assert_eq!(reconstruct(&u.mul(&f).add(&v.mul(&g))), reconstruct(&d));
+    }
+
+    /// A deterministic word stream (the `kronecker_mod` shape) — the crate's tests stay
+    /// reproducible without the `rand` feature.
+    struct Lcg(u64);
+    impl Lcg {
+        fn next(&mut self) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            self.0 >> 11
+        }
+    }
+
+    /// `Σ cᵢ·xⁱ` at the `UBig` level, reduced into the ring — an oracle independent of
+    /// Horner's loop and of the backend's own arithmetic.
+    fn eval_oracle(coeffs: &[UBig], x: &UBig, m: &UBig) -> UBig {
+        let mut acc = UBig::ZERO;
+        for c in coeffs.iter().rev() {
+            acc = (acc * x + c) % m.clone();
+        }
+        acc
+    }
+
+    #[test]
+    fn eval_matches_the_explicit_sum() {
+        // Prime, composite, and all three ConstDivisor size classes (Single ≤ 2⁶⁴,
+        // Double above, Large above 2¹²⁸ — Stage 9's coverage rule).
+        let moduli = [
+            UBig::from(7u8),
+            UBig::from(6u8),
+            UBig::from(12u8),
+            UBig::from(2u8).pow(64) + UBig::from(5u8),
+            UBig::from(2u8).pow(129) + UBig::from(9u8),
+        ];
+        let mut rng = Lcg(0x_E7A1);
+        for m in &moduli {
+            let ring = ConstDivisor::new(m.clone());
+            for trial in 0..8 {
+                let coeffs: Vec<UBig> = (0..trial % 6)
+                    .map(|_| UBig::from(rng.next()) % m.clone())
+                    .collect();
+                let f = PolyInCtx::from_vec(
+                    &ring,
+                    coeffs.iter().map(|c| ring.reduce(c.clone())).collect(),
+                );
+                let x = UBig::from(rng.next()) % m.clone();
+                assert_eq!(
+                    f.eval(&ring.reduce(x.clone())).residue(),
+                    eval_oracle(&coeffs, &x, m),
+                    "eval mismatch mod {m}, coeffs {coeffs:?}, x {x}"
+                );
+            }
+
+            // Degenerate inputs: the zero polynomial evaluates to the ring's zero, a
+            // constant to itself, x = 0 to the constant term, x = 1 to the coefficient sum.
+            let z: ModPoly = PolyInCtx::zero(&ring);
+            assert!(z.eval(&ring.reduce(9)).is_zero());
+            assert_eq!(
+                mp(&ring, &[9]).eval(&ring.reduce(3)).residue(),
+                UBig::from(9u8) % m.clone()
+            );
+            let f = mp(&ring, &[5, 3, 2]);
+            assert_eq!(
+                f.eval(&ring.reduce(0)).residue(),
+                UBig::from(5u8) % m.clone()
+            );
+            assert_eq!(
+                f.eval(&ring.reduce(1)).residue(),
+                UBig::from(10u8) % m.clone()
+            );
+        }
+    }
+
+    #[test]
+    fn eval_is_a_ring_homomorphism() {
+        // (f + g)(x) == f(x) + g(x) and (f·g)(x) == f(x)·g(x), in the ring — prime and
+        // composite moduli alike (over ℤ/6 the composite's zero divisors must not break it).
+        for m in [7u64, 6u64] {
+            let ring = ConstDivisor::new(UBig::from(m));
+            let f = mp(&ring, &[1, 4, 2]);
+            let g = mp(&ring, &[3, 0, m as i64 - 1, 2]);
+            let x = ring.reduce(3);
+            assert_eq!(
+                f.add(&g).eval(&x).residue(),
+                (f.eval(&x) + g.eval(&x)).residue()
+            );
+            assert_eq!(
+                f.mul(&g).eval(&x).residue(),
+                (f.eval(&x) * g.eval(&x)).residue()
+            );
+        }
+    }
+
+    #[test]
+    fn eval_and_monic_over_montgomery() {
+        // The same surface on the second ℤ/p backend — the oracle is backend-blind (plain
+        // `UBig` arithmetic on residues).
+        let m = UBig::from(2u8).pow(64) + UBig::from(5u8);
+        let ring = MontgomeryRepr::new(m.clone());
+        let mut rng = Lcg(0x_5EED);
+        let coeffs: Vec<UBig> = (0..5).map(|_| UBig::from(rng.next()) % m.clone()).collect();
+        let f = PolyInCtx::from_vec(
+            &ring,
+            coeffs.iter().map(|c| ring.reduce(c.clone())).collect(),
+        );
+        let x = UBig::from(rng.next()) % m.clone();
+        assert_eq!(
+            f.eval(&ring.reduce(x.clone())).residue(),
+            eval_oracle(&coeffs, &x, &m)
+        );
+
+        // monic: leading coefficient one, the round trip returns f.
+        let monic_f = f
+            .monic()
+            .expect("odd prime modulus: every nonzero lc is a unit");
+        assert_eq!(monic_f.lc().unwrap().residue(), UBig::ONE);
+        assert_eq!(monic_f.mul_scalar(f.lc().unwrap()), f);
+    }
+
+    #[test]
+    fn monic_over_prime_moduli() {
+        let ring = ConstDivisor::new(UBig::from(7u8));
+        // Known values: monic(2x + 4) = x + 2; monic(3x² + x + 6) = x² + 5x + 2 — inv(3) = 5
+        // (mod 7), 5·6 = 30 ≡ 2.
+        assert_eq!(residues(&mp(&ring, &[4, 2]).monic().unwrap()), vec![2, 1]);
+        assert_eq!(
+            residues(&mp(&ring, &[6, 1, 3]).monic().unwrap()),
+            vec![2, 5, 1]
+        );
+
+        // Already monic: unchanged (a clone, not a rescale).
+        let f = mp(&ring, &[1, 1]);
+        assert_eq!(f.monic().unwrap(), f);
+        // The zero polynomial maps to zero — the same convention as gcd_mod.
+        let z: ModPoly = PolyInCtx::zero(&ring);
+        assert!(z.monic().unwrap().is_zero());
+
+        // Sweep: lc forced nonzero, so monic cannot fail over a prime modulus.
+        for m in [7u64, 13u64] {
+            let ring = ConstDivisor::new(UBig::from(m));
+            let mut rng = Lcg(0x_3141);
+            for _ in 0..16 {
+                let mut coeffs: Vec<i64> = (0..5).map(|_| (rng.next() % m) as i64).collect();
+                coeffs.push((rng.next() % (m - 1)) as i64 + 1);
+                let f = mp(&ring, &coeffs);
+                let monic_f = f
+                    .monic()
+                    .expect("prime modulus: every nonzero lc is a unit");
+                assert_eq!(monic_f.lc().unwrap().residue(), UBig::ONE);
+                assert_eq!(
+                    monic_f.monic().unwrap(),
+                    monic_f,
+                    "monic must be idempotent"
+                );
+                // The round trip: scaling the associate back by the original lc returns f.
+                assert_eq!(monic_f.mul_scalar(f.lc().unwrap()), f);
+                // A unit scale does not change the associate.
+                let u = ring.reduce((rng.next() % (m - 1)) as i64 + 1);
+                assert_eq!(f.mul_scalar(&u).monic().unwrap(), monic_f);
+            }
+        }
+    }
+
+    #[test]
+    fn monic_errs_on_composite_modulus_and_recovers_a_factor() {
+        use dashu_base::Gcd;
+
+        // ℤ/6: lc = 2 shares the factor 2 — the monic probe is the div_rem failure.
+        let ring = ConstDivisor::new(UBig::from(6u8));
+        let f = mp(&ring, &[1, 2]); // 2x + 1
+        assert_eq!(f.monic(), Err(crate::NonInvertible));
+        let lc = f.lc().unwrap();
+        assert_eq!(lc.residue().gcd(&lc.modulus()), UBig::from(2u8));
+
+        // A unit leading coefficient still normalizes over the composite modulus:
+        // inv(5) = 5 (mod 6), so monic(5x + 2) = x + 4.
+        assert_eq!(residues(&mp(&ring, &[2, 5]).monic().unwrap()), vec![4, 1]);
+
+        // A semiprime modulus: the failure names exactly the factor that blocked it.
+        let ring = ConstDivisor::new(UBig::from(10403u32)); // 101 · 103
+        let f = mp(&ring, &[1, 0, 103]);
+        assert_eq!(f.monic(), Err(crate::NonInvertible));
+        let lc = f.lc().unwrap();
+        let factor = lc.residue().gcd(&lc.modulus());
+        assert_eq!(factor, UBig::from(103u8));
+        assert!(factor > UBig::ONE && factor < UBig::from(10403u32));
+    }
+
+    #[test]
+    fn monic_agrees_with_gcd_mod() {
+        // gcd(f, 0) is documented as monic(f): the two surfaces must agree on both sides of
+        // the Result — including the Err a composite modulus produces.
+        let ring = ConstDivisor::new(UBig::from(7u8));
+        let zero: ModPoly = PolyInCtx::zero(&ring);
+        for coeffs in [&[4i64, 2][..], &[6, 1, 3][..], &[5][..]] {
+            let f = mp(&ring, coeffs);
+            assert_eq!(f.gcd_mod(&zero).unwrap(), f.monic().unwrap());
+        }
+        let ring6 = ConstDivisor::new(UBig::from(6u8));
+        let zero6: ModPoly = PolyInCtx::zero(&ring6);
+        let f = mp(&ring6, &[1, 2]);
+        assert_eq!(f.gcd_mod(&zero6), f.monic());
     }
 }

@@ -22,7 +22,8 @@
 //! evaluation/composition primitive, canonical forms (content/primitive part/`Display`), the
 //! GCD family (monic Euclid with `lcm`/`xgcd`, fraction-free PRS over ℤ), resultant and
 //! discriminant, Yun squarefree decomposition; `PolyInCtx`/`ModPoly` over ℤ/n with
-//! `Result`-shaped division and inversion; factorization over 𝔽_p (Cantor–Zassenhaus) and ℤ
+//! `Result`-shaped division and inversion, Horner evaluation and monic normalization;
+//! factorization over 𝔽_p (Cantor–Zassenhaus) and ℤ
 //! (Hensel + recombination); Sturm sequences, real-root isolation and exact comparison;
 //! validated evaluation and ball-certified roots; and the float tier with complex root
 //! finding (Durand–Kerner). Integer number theory — the primality behind ℤ factorization's

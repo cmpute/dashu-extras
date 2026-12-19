@@ -141,6 +141,13 @@ fn main() {
         ]
     );
     assert!(!f7.is_irreducible().unwrap());
+    // Evaluation confirms a candidate root in the ring itself: every listed root
+    // annihilates f (Horner over Reduced coefficients).
+    assert!(roots.iter().all(|r| f7.eval(r).is_zero()));
+    // Monic normalization: over 𝔽₇ every leading coefficient is a unit, and the gcd
+    // surface's canonical form is exactly this associate.
+    let monic_f7 = f7.monic().unwrap();
+    assert_eq!(monic_f7.lc().unwrap().residue(), UBig::ONE);
 
     // -----------------------------------------------------------------------
     // 7. Ball-certified evaluation: rigorous enclosures of f(x), provable signs.
