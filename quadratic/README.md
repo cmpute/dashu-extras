@@ -31,7 +31,9 @@ prime `factor()` (on `dashu-ntheory`'s primality and factoring), the **binary
 quadratic forms** of negative discriminant — `QuadraticForm` (the reduced canonical
 representative) and `reduced_forms` (the class group as a list, its length the class
 number), with Dirichlet `compose`, `inverse` and `powi` — the five rings being exactly
-its class-number-1 discriminants, the integrations below,
+its class-number-1 discriminants; Cornacchia's algorithm (`cornacchia` — the principal
+form's representation `t² + |d|·v² = 4n` from a root of `d` mod `n`, the pair of the
+class-group story), the integrations below,
 the `dashu-algebraic`
 conversions (that crate's `quadratic` feature — Stages Q and R, the full degree-2
 correspondence both ways), and the dev-only fuzz oracle in `fuzz/`.

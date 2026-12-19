@@ -41,6 +41,9 @@ rand = ["dep:rand"]
 dashu-ball = { path = "../ball", version = "0.1.0", optional = true }
 dashu-base = { version = "0.6", default-features = false, features = ["std"] }
 # 0.6.3 is the `sqrt` release: `minpoly_roots_mod` runs on the modular ring's `sqrt`.
+# `cornacchia` runs on `dashu_base::PartialEuclid`, unreleased as of 0.6.x — resolved
+# from the workspace's local [patch.crates-io] checkout in dev; the version
+# requirements here only move past it when a dashu release carries the trait.
 dashu-int = { version = "0.6.3", default-features = false, features = ["std"] }
 dashu-ntheory = { path = "../ntheory", version = "0.1.0" }
 dashu-poly = { path = "../poly", version = "0.1.0", optional = true }

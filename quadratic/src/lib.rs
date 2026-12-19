@@ -35,7 +35,9 @@
 //! quadratic forms** of negative discriminant ([`QuadraticForm`] and
 //! [`reduced_forms`] — reduction, Dirichlet composition and the class group of the
 //! imaginary quadratic order, whose class-number-1 discriminants are exactly those
-//! five rings); the
+//! five rings); Cornacchia's algorithm ([`cornacchia`] — the principal form's
+//! representation question, `t² + |d|·v² = 4n` from a root of `d` mod `n`, completing
+//! the classical pair with the class group); the
 //! `poly`/`ball`/`serde`/`rand` integrations; the `dashu-algebraic`
 //! conversions (that crate's `quadratic` feature, Stages Q and R — both directions,
 //! real and complex, the full degree-2 correspondence); the python fuzz oracle
@@ -43,6 +45,7 @@
 //!
 //! [`GaussianInt`]: crate::GaussianInt
 //! [`EisensteinInt`]: crate::EisensteinInt
+//! [`cornacchia`]: crate::cornacchia
 //!
 //! [dashu]: https://github.com/cmpute/dashu
 //! [`dashu-extras`]: https://github.com/cmpute/dashu-extras
@@ -59,6 +62,8 @@ pub mod bases;
 mod cf;
 /// Cross-type conversions and the in-field square root.
 mod convert;
+/// Cornacchia's algorithm — the principal form's representation of `4n`.
+mod cornacchia;
 /// The complex quadratic surd — the `d < 0` fields over the same shared kernels.
 mod csurd;
 /// `Display` for the crate's types.
@@ -85,6 +90,7 @@ pub mod third_party;
 
 pub use bases::{Eisenstein, Gaussian, SqrtNeg2, Tau7, Tau11};
 pub use cf::{Convergents, ParseContinuedFractionError, PeriodicContinuedFraction};
+pub use cornacchia::cornacchia;
 pub use csurd::{ComplexQuadraticSurd, ParseComplexSurdError};
 pub use forms::{QuadraticForm, reduced_forms};
 pub use pell::{pell_fundamental, pell_negative};
