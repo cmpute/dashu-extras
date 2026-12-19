@@ -38,11 +38,14 @@
 //!
 //! Random splitting is Cantor–Zassenhaus at degree 1 without the pipeline's Frobenius
 //! stage: `gcd(g, (x + r)^((p−1)/2) − 1)` for a random `r` separates the roots by the
-//! quadratic character of `rᵢ + r`. A polynomial that splits owes the pipeline one
-//! `x^p mod f` and a distinct-degree pass, and this skips exactly those; the splitting
-//! itself is the same work. Repeated roots are dealt with once, up front, by splitting
-//! the product of the distinct irreducible factors (`squarefree_fp`) — which is also what
-//! makes an inseparable polynomial (`f′ = 0`) come out right.
+//! quadratic character of `rᵢ + r`. A polynomial that splits owes the pipeline that
+//! stage — `x^p mod f` and the gcd with `x^p − x` — and this skips exactly it; the
+//! splitting itself is the same work (`roots_fp` has no distinct-degree stage: it splits a
+//! product of linear factors directly). What this pays instead is the squarefree pass up
+//! front: repeated roots are dealt with once, by splitting the product of the distinct
+//! irreducible factors (`squarefree_fp`) — which is also what makes an inseparable
+//! polynomial (`f′ = 0`) come out right, and which the pipeline gets for free, its
+//! `gcd(f, x^p − x)` being squarefree by construction.
 //!
 //! # The cubic, by `p mod 3`
 //!
@@ -51,16 +54,18 @@
 //! - `P = 0`: `t³ = −Q`, one cube root; the other roots are its multiples by a primitive
 //!   cube root of unity `ω`, when `𝔽_p` has one.
 //! - `P ≠ 0`: `u = ∛(−Q/2 + √Δ)`, `v = −P/(3u)`, and the roots are `ωᵏu + ω⁻ᵏv` for
-//!   `k = 0, 1, 2`. The discriminant of the cubic is `−3·6²·Δ`, so a *splitting* cubic has
-//!   `Δ` a square exactly when `−3` is:
+//!   `k = 0, 1, 2`. The discriminant of the cubic is `−3·6²·Δ`. A cubic with three
+//!   distinct roots has a nonzero square discriminant, so a *splitting* cubic's `Δ` is a
+//!   nonzero square exactly when `−3` is — and it is `0` when the cubic has a repeated
+//!   root:
 //!
 //! | `p mod 3` | `−3` | `ω` | `Δ` of a splitting cubic | the cube root is taken |
 //! |---|---|---|---|---|
-//! | 1 | a square | `(−1 + √(−3))/2 ∈ 𝔽_p` | a square | in `𝔽_p`, Adleman–Manders–Miller |
-//! | 2 | a non-residue | `(−1 + s)/2 ∈ 𝔽_p²`, `s² = −3` | a non-residue | in `𝔽_p²`, Adleman–Manders–Miller |
+//! | 1 | a square | `(−1 + √(−3))/2 ∈ 𝔽_p` | a square, or `0` | in `𝔽_p`, Adleman–Manders–Miller |
+//! | 2 | a non-residue | `(−1 + s)/2 ∈ 𝔽_p²`, `s² = −3` | a non-residue, or `0` | in `𝔽_p²`, Adleman–Manders–Miller |
 //!
-//! In the second row `Δ` is not a square although the cubic splits: its roots are in `𝔽_p`
-//! and its radicals are not. The computation moves to `𝔽_p² = 𝔽_p[s]/(s² + 3)`
+//! In the second row `Δ` is a non-residue although the cubic splits: its roots are in
+//! `𝔽_p` and its radicals are not. The computation moves to `𝔽_p² = 𝔽_p[s]/(s² + 3)`
 //! (`QuadraticExt`), where `ω` costs nothing and `√Δ = z·s` with `z = √(−Δ/3)`; the three
 //! roots come back with a zero `s`-part, which is itself the check that the cubic splits.
 //! (Over `𝔽_p²` the group has order `p² − 1`, which `3` divides through `p + 1`.)
@@ -88,10 +93,11 @@ use crate::ring::{NonInvertible, Ring, TryField};
 
 /// Random draws offered to a factor before the splitting gives up on it. A product of `k`
 /// linear factors is split by one draw with probability `1 − 2^(1−k)` — one half, for a
-/// quadratic — so sixteen draws leave about `2⁻¹⁵` of them unresolved, and those are not
-/// lost: the caller's exact engine answers instead. A factor that carries an irreducible
-/// part spends the whole budget at every node it reaches; that is the price of a violated
-/// contract.
+/// quadratic, which is the worst case — so sixteen draws leave `2⁻¹⁶` of them unresolved,
+/// and a recursion spends that at every node it visits (a dozen factors come to a few
+/// times `2⁻¹⁶` in all). Nothing is lost either way: the caller's exact engine answers
+/// instead. A factor that carries an irreducible part spends the whole budget at every
+/// node it reaches; that is the price of a violated contract.
 const SPLIT_TRY_BUDGET: usize = 16;
 
 /// What a caller asked for: every root, or one. The engines take the cheaper road wherever
@@ -101,6 +107,36 @@ const SPLIT_TRY_BUDGET: usize = 16;
 enum Want {
     All,
     One,
+}
+
+/// The route a polynomial takes, from its degree and the characteristic — the table in
+/// the module doc, as code.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Route {
+    /// A constant: no roots, and split for having none.
+    None,
+    Linear,
+    Quadratic,
+    Cubic,
+    Quartic,
+    Random,
+    /// The exact engine: 𝔽₂ everywhere, and 𝔽₃'s cubic and quartic — the formulas divide
+    /// by 2 and by 3, which are zero there.
+    Exact,
+}
+
+fn route(degree: usize, p: &UBig) -> Route {
+    // Cardano and Ferrari divide by 2 and by 3: 𝔽₅ upwards.
+    let formulas = p >= &UBig::from(5u8);
+    match degree {
+        0 => Route::None,
+        1 => Route::Linear,
+        2 if p.bit(0) => Route::Quadratic,
+        3 if formulas => Route::Cubic,
+        4 if formulas => Route::Quartic,
+        _ if p.bit(0) && degree >= 5 => Route::Random,
+        _ => Route::Exact,
+    }
 }
 
 impl<C: FpCoefficient> PolyInCtx<C> {
@@ -133,23 +169,20 @@ impl<C: FpCoefficient> PolyInCtx<C> {
         let f = self.monic()?;
         let p = C::modulus(&self.ctx);
         let degree = f.degree().expect("a nonzero polynomial has a degree");
-        let fast = match degree {
-            // A constant has no roots, and splits for having none.
-            0 => {
+        let fast = match route(degree, &p) {
+            Route::None => {
                 return Ok(if want == Want::All {
                     Some(Vec::new())
                 } else {
                     None
                 });
             }
-            1 => return Ok(Some(vec![linear_root(f.coeffs())])),
-            2 if p.bit(0) => quadratic_roots(f.coeffs(), want, f.ctx()),
-            3 if p >= UBig::from(5u8) => cubic_roots(f.coeffs(), want, f.ctx()),
-            4 if p >= UBig::from(5u8) => quartic_roots(f.coeffs(), want, f.ctx()),
-            _ if p.bit(0) => random_split(&f, &p, want, &mut rng, budget),
-            // 𝔽₂ everywhere, and the cubic and the quartic over 𝔽₃: the formulas divide by
-            // 2 and 3, which are zero there. The exact engine's.
-            _ => Ok(None),
+            Route::Linear => return Ok(Some(vec![linear_root(f.coeffs())])),
+            Route::Quadratic => quadratic_roots(f.coeffs(), want, f.ctx()),
+            Route::Cubic => cubic_roots(f.coeffs(), want, f.ctx()),
+            Route::Quartic => quartic_roots(f.coeffs(), want, f.ctx()),
+            Route::Random => random_split(&f, &p, want, &mut rng, budget),
+            Route::Exact => Ok(None),
         }?;
         if let Some(candidates) = &fast {
             if let Some(roots) = verified(&f, candidates, want) {
@@ -282,8 +315,11 @@ fn depressed_cubic_roots<C: FpCoefficient>(
         let t2 = add(&mul(&omega2, &u), &mul(&omega, &v));
         Ok(Some(vec![t0, t1, t2]))
     } else {
-        // p ≡ 2 (mod 3): ω and √Δ live in 𝔽_p² = 𝔽_p[s]/(s² + 3). Δ = 0 (a multiple root)
-        // is its own square root; any other square Δ means the cubic is irreducible.
+        // p ≡ 2 (mod 3): ω and √Δ live in 𝔽_p² = 𝔽_p[s]/(s² + 3). Δ = 0 (a repeated root)
+        // is its own square root. A nonzero square Δ means the cubic does not split: with
+        // −3 a non-residue, the discriminant −3·6²·Δ is then a non-square — the case of a
+        // cubic with exactly one root in 𝔽_p and an irreducible quadratic factor — and
+        // `sqrt_nonresidue` refuses such a Δ (−Δ/3 is not a square).
         let minus_three = neg(&C::from_word(3, ctx));
         let Some(ext) = QuadraticExt::new(ctx.clone(), minus_three) else {
             return Ok(None);
@@ -897,8 +933,10 @@ mod tests {
     }
 
     /// The splitting battery over one ring: `samples` polynomials `∏(x − rᵢ)` with random
-    /// distinct roots at every degree, the same under a random leading unit, and the degree
-    /// filled by the multiplicities `1, 2, 3, …`.
+    /// distinct roots at every degree up to the characteristic (a field has no more
+    /// distinct roots than elements), the same under a random leading unit; and at every
+    /// degree up to `max_degree`, with or without multiplicities `1, 2, 3, …` filling the
+    /// degree — which is how a two- or three-element field reaches the higher degrees.
     fn splitting_battery<C: FpCoefficient>(
         ctx: &C::Ctx,
         p: &UBig,
@@ -906,7 +944,8 @@ mod tests {
         samples: usize,
         rng: &mut Lcg,
     ) {
-        for degree in 1..=max_degree {
+        let distinct_max = max_degree.min(usize::try_from(p.clone()).unwrap_or(usize::MAX));
+        for degree in 1..=distinct_max {
             for _ in 0..samples {
                 let mut sorted = random_roots(p, degree, rng);
                 sorted.sort();
@@ -920,6 +959,8 @@ mod tests {
                 };
                 check(&f.mul_scalar(&unit), &sorted, true, rng.next());
             }
+        }
+        for degree in 1..=max_degree {
             let mut roots: Vec<UBig> = Vec::new();
             for multiplicity in 1.. {
                 if roots.len() + multiplicity > degree {
@@ -999,19 +1040,14 @@ mod tests {
     #[test]
     fn splitting_products_at_every_degree_on_every_residue_class() {
         let mut rng = Lcg(0x5F17);
-        // The characteristics without formulas (which also cap the count of distinct
-        // roots), then small fields on both sides of p mod 3: v₃(p − 1) = 1, 2, 3, 4 at
-        // 7, 13, 61 / 19 / 109 / 163, and v₃(p + 1) = 1, 2, 3 at 5 / 17 / 53, 107.
+        // The characteristics without formulas — 𝔽₂ and 𝔽₃, whose few elements cap the
+        // distinct-root section; the multiplicity section runs to degree 9 over them all
+        // the same, which is where 𝔽₂'s higher degrees and 𝔽₃'s quartic are exercised —
+        // then small fields on both sides of p mod 3: v₃(p − 1) = 1, 2, 3, 4 at 7, 13,
+        // 61 / 19 / 109 / 163, and v₃(p + 1) = 1, 2, 3 at 5 / 17 / 53, 107.
         let battery = |p: u64, rng: &mut Lcg| {
             let big_p = UBig::from(p);
-            let max_degree = (p as usize).min(9);
-            splitting_battery::<Reduced>(
-                &&ConstDivisor::new(big_p.clone()),
-                &big_p,
-                max_degree,
-                5,
-                rng,
-            );
+            splitting_battery::<Reduced>(&&ConstDivisor::new(big_p.clone()), &big_p, 9, 5, rng);
         };
         for p in [
             2u64,
@@ -1031,6 +1067,14 @@ mod tests {
         ] {
             battery(p, &mut rng);
         }
+        // 𝔽₃ on the Montgomery backend too.
+        splitting_battery::<Montgomery>(
+            &&MontgomeryRepr::new(UBig::from(3u8)),
+            &UBig::from(3u8),
+            9,
+            5,
+            &mut rng,
+        );
         // The random route on its own: a squarefree split product is split by its draws —
         // every root, and one root by descending into the smaller half only.
         for p in [7u64, 1_000_000_007] {
@@ -1085,6 +1129,41 @@ mod tests {
             assert_eq!(&p % &UBig::from(9u8), UBig::from(class));
             splitting_battery::<Reduced>(&&ConstDivisor::new(p.clone()), &p, 4, 3, &mut rng);
             splitting_battery::<Montgomery>(&&MontgomeryRepr::new(p.clone()), &p, 4, 3, &mut rng);
+        }
+    }
+
+    #[test]
+    fn the_route_table() {
+        // The module's table. 𝔽₂ takes the exact engine past the linear degree, 𝔽₃ at the
+        // cubic and the quartic (the formulas divide by 3) and the random split above; every
+        // other characteristic takes the formulas by degree. Pinned as code because the
+        // contract hides the route: a wrong one still answers right, through the fallback —
+        // 𝔽₃'s quartic used to go to the random split, and only this table can tell.
+        let of = |n: u64| UBig::from(n);
+        for (degree, p, want) in [
+            (0usize, 2u64, Route::None),
+            (0, 7, Route::None),
+            (1, 2, Route::Linear),
+            (1, 7, Route::Linear),
+            (2, 2, Route::Exact),
+            (2, 3, Route::Quadratic),
+            (2, 7, Route::Quadratic),
+            (3, 2, Route::Exact),
+            (3, 3, Route::Exact),
+            (3, 5, Route::Cubic),
+            (3, 7, Route::Cubic),
+            (4, 2, Route::Exact),
+            (4, 3, Route::Exact),
+            (4, 5, Route::Quartic),
+            (4, 7, Route::Quartic),
+            (5, 2, Route::Exact),
+            (5, 3, Route::Random),
+            (5, 7, Route::Random),
+            (13, 2, Route::Exact),
+            (13, 3, Route::Random),
+            (13, 7, Route::Random),
+        ] {
+            assert_eq!(route(degree, &of(p)), want, "degree {degree} over 𝔽{p}");
         }
     }
 
@@ -1235,7 +1314,8 @@ mod tests {
     #[test]
     fn synthetic_division_is_division_without_inversion() {
         // Over 𝔽₁₃ and over ℤ/15 and ℤ/45: dividing by x − r succeeds exactly when r is a
-        // root, and then the quotient multiplies back to the polynomial — with no inversion
+        // root — long division by the same factor says so, and gives the same quotient —
+        // and then the quotient multiplies back to the polynomial, with no inversion
         // anywhere, which is why the composite rings are on the list.
         let mut rng = Lcg(0x5D1717);
         for m in [13u64, 15, 45] {
@@ -1254,16 +1334,18 @@ mod tests {
                         f.eval(&ring.reduce(r)).is_zero(),
                         "m = {m}, r = {r}"
                     );
+                    let linear = PolyInCtx::from_vec(
+                        &ring,
+                        vec![ring.reduce((m - r % m) % m), ring.reduce(1)],
+                    );
+                    let (long, rem) = f.div_rem(&linear).unwrap();
+                    assert_eq!(rem.is_zero(), divided, "m = {m}, r = {r}");
                     if !divided {
                         // A failed division leaves the polynomial exactly as it was.
                         assert_eq!(coeffs, f.coeffs(), "m = {m}, r = {r}");
-                    }
-                    if divided {
+                    } else {
                         let quot = PolyInCtx::from_vec(&ring, coeffs);
-                        let linear = PolyInCtx::from_vec(
-                            &ring,
-                            vec![ring.reduce((m - r % m) % m), ring.reduce(1)],
-                        );
+                        assert_eq!(quot, long, "m = {m}, r = {r}");
                         assert_eq!(quot.mul(&linear), f, "m = {m}, r = {r}");
                     }
                 }

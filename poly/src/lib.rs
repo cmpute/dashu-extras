@@ -147,6 +147,8 @@ mod sturm;
 pub use ball_eval::{eval_ball, sgn_at};
 pub use factor_fp::FpCoefficient;
 pub use factor_z::factor_over_z;
+pub use fp::{FpBarrettPoly, FpBarrettRing, FpMontyPoly, FpMontyRing, FpPoly, FpRing};
+pub use fp_ext::{Fp2Barrett, Fp2Monty, QuadraticExt, QuadraticExtElem, nth_root};
 pub use in_ctx::{ModPoly, PolyInCtx};
 pub use lift::CanLiftRational;
 pub use parse::ParsePolyError;

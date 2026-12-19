@@ -153,7 +153,8 @@ workspace-wide performance backlog lives in the repo-root `PERF.md`.
 - One generic `Poly<C>` (ascending `SmallVec<[C; POLY_INLINE_CAP]>` buffer, inline cap 4, spills
   to heap; eagerly normalized: zero poly ⟺ empty, no trailing zeros, no `iter_mut`);
   `degree() -> Option<usize>`. No per-type polynomial types; ring-specific kernels arrive later
-  behind newtype wrappers, if profiling demands.
+  behind newtype wrappers, if profiling demands. (The certified `FpPoly` wrapper, below, is a
+  contract, not a kernel.)
 - The tier traits (`Zero`/`One`/`Ring`/`IntegralDomain`/`GcdRing`/`Field`/`ApproxField` + the
   `CtxFree`/`SignedRing`/`TryField` markers) are **crate-local** (shapes fixed by a review of the
   dashu v0.6 API),
@@ -161,8 +162,10 @@ workspace-wide performance backlog lives in the repo-root `PERF.md`.
   `Poly<C>` itself never implements `Ring` (Tier-0 blanket coherence); composition = `eval`.
 - Context-carrying coefficients (ℤ/n): `PolyInCtx<C>` owns the `Ring::Ctx` handle by value;
   algorithms are private kernels `(a: &[C], b: &[C], ctx: &C::Ctx)`. ℤ/n elements are `Ring +
-  TryField` and nothing more — ℤ/p algorithms are `Result`-shaped (`NonInvertible`), never relying
-  on `Div`'s panic, and `IntegralDomain`/`Field` are deliberately withheld. The evaluation and
+  TryField` and nothing more — on `PolyInCtx`, ℤ/p algorithms are `Result`-shaped
+  (`NonInvertible`), never relying on `Div`'s panic (the certified `FpPoly` surface, below, is
+  the one exception: the same kernels with the error removed), and `IntegralDomain`/`Field`
+  are deliberately withheld. The evaluation and
   monic-normalization surfaces follow the same shape: `eval` is the ctx-threaded
   `eval_kern` (`Poly::eval_at` is the `Ctx = ()` call of the same loop), `monic` probes one
   lc inversion and fails with the bare `NonInvertible` — the caller recovers
@@ -177,34 +180,47 @@ workspace-wide performance backlog lives in the repo-root `PERF.md`.
   takes a polynomial of the same modulus only and re-homes it into the ring's instance, and
   panics on another modulus (wrapping a foreign polynomial unchecked would have yielded an
   `FpRing` that never passed the test, through `ring()`). "Certified" is a `dashu-ntheory`
-  probable prime; a composite that passes BPSW turns the `expect`s into panics, by
-  contract. No `Deref` to `PolyInCtx` — the `Result`-shaped methods would come through it
-  and the two surfaces would mix on one value; `inner()`/`into_inner()` are the explicit
-  ways out.
+  probable prime, and no more: a composite that passes BPSW (none is known) voids the
+  surface's promises — the `expect`s may panic, and where the kernels meet only units a
+  wrong answer comes out. Equality is `PolyInCtx`'s: the zero polynomial equals every zero
+  polynomial, two nonzero ones of two ring instances are not comparable (dashu-int's
+  element comparison panics). No `Deref` to `PolyInCtx` — the `Result`-shaped methods
+  would come through it and the two surfaces would mix on one value; `inner()`/
+  `into_inner()` are the explicit ways out.
 - The 𝔽_p root-taking primitives (`fp_ext`, issue #6) stay in this crate by decision:
   `dashu-int` owns `sqrt` and these are its generalizations, but its API is the one still
   moving — the kernels are written against `FpCoefficient` and the private powering shape
   `PowField`, never a concrete ring, so a later move upstream carries them unchanged.
   `nth_root(a, q, ctx) -> Option<C>` is Adleman–Manders–Miller for any `q ≥ 1`: `q` is
   factored by `dashu-ntheory`, each prime root verified by `r^q == a` (a non-prime modulus
-  yields `None`, never a wrong root), and `q = 2` is left to dashu-int's `sqrt`, which has
-  the closed forms. For `v_q(p − 1) = 1` the closing check **is** the membership test — the
-  power `a^s` is not spent. The prime factors of `q` are capped at 2¹⁶: the hard case's
-  table of the q-th roots of unity and every case's linear search for `k` are sized by `q`,
-  right for a radical's 2, 3, 5, 7 and wrong for a large `q`, which is refused (`None`).
+  yields `None`, never a wrong root). `q = 2` runs through the same kernel — dashu-int's
+  `sqrt`, with its closed forms, is the faster call for it. For `v_q(p − 1) = 1` the closing
+  check **is** the membership test — the power `a^s` is not spent. The prime factors of `q`
+  are capped at 2¹⁶: the hard case's table of the q-th roots of unity and every case's
+  linear search for `k` are sized by `q`, right for a radical's 2, 3, 5, 7 and wrong for a
+  large `q`, which is refused (`None`). The candidate searches — the Sylow generator's and
+  `least_nonresidue`'s — take 64 candidates as they come, then ask `is_probable_prime`
+  once, and only a probable prime lets them run on to the modulus: a prime can have every
+  one of the first 64 candidates a q-th power (or a square), and a count fixed in advance
+  answered `None` for every q-th power in such a field; a composite stops there, and may
+  have no generator at all.
   `QuadraticExt<C>` is `𝔽_p² = 𝔽_p[s]/(s² − c)`: the constructor refuses a square `c`,
-  `least_nonresidue` picks one by `p mod 8` — the scan for `p ≡ 1 (mod 8)` runs to the
-  modulus, never a fixed count of candidates (a prime can have every small odd number a
-  square) — the product is Karatsuba, the inverse goes through the norm, the conjugate is
-  the Frobenius. One AMM kernel serves both fields through `PowField` (group order
-  `p − 1` / `p² − 1`).
+  `least_nonresidue` picks one by `p mod 8` — never a fixed count of candidates over a
+  prime — the product is Karatsuba, the inverse goes through the norm, the conjugate is
+  the Frobenius. An element remembers its extension (the non-residue): an operation through
+  another extension's handle panics — one value, one extension, the dashu-int ring-identity
+  precedent — and equality compares the extension with the coordinates. One AMM kernel
+  serves both fields through `PowField` (group order `p − 1` / `p² − 1`).
 - Root finding under the **splits-completely contract** (`FpPoly::roots_split() ->
   Option<Vec<C>>`, `root_split() -> Option<C>`; the engines are `pub(crate)` in the private
   `roots_split` module and exist only behind the certified surface — there is no
   `PolyInCtx::roots_split_fp`): degree 2 by the discriminant, 3 by Cardano, 4 by Ferrari,
-  ≥ 5 by random splitting — Cantor–Zassenhaus at degree 1 with the pipeline's Frobenius and
-  distinct-degree stages left out, on the product of the distinct irreducible factors, 16
-  draws per factor; 𝔽₂ and 𝔽₃'s cubic and quartic go straight to the exact engine.
+  ≥ 5 by random splitting — Cantor–Zassenhaus at degree 1 with the pipeline's Frobenius
+  stage (`gcd(f, x^p − x)`) left out and a squarefree pass paid up front, on the product of
+  the distinct irreducible factors, 16 draws per factor; 𝔽₂ (past degree 1) and 𝔽₃'s cubic
+  and quartic go straight to the exact engine. The route table is one function,
+  `route(degree, p)`, pinned by its own test: the contract hides a wrong route behind the
+  fallback (𝔽₃'s quartic used to take the random split).
   **The contract picks the path, never the answer**: every candidate is evaluated, an
   all-roots answer must divide the polynomial down to the constant 1 by monic synthetic
   division (which inverts nothing — the reason the engines are safe on a `PolyInCtx` over
@@ -213,7 +229,8 @@ workspace-wide performance backlog lives in the repo-root `PERF.md`.
   a product of linear factors (repeated roots listed once, sorted by residue) and
   `root_split` exactly when it has a root. The cubic runs on `p mod 3` (not the issue's
   mod-9 table, which was corrected): `p ≡ 1` keeps Cardano in 𝔽_p — a splitting cubic's Δ
-  is a square there and `ω = (−1 + √(−3))/2`; `p ≡ 2` has Δ a non-residue, so the whole
+  is a square there, or 0 for a repeated root, and `ω = (−1 + √(−3))/2`; `p ≡ 2` has Δ a
+  nonzero non-residue, so the whole
   computation moves to `𝔽_p[s]/(s² + 3)` — `ω` for free, `√Δ = z·s`, the cube root by AMM
   with `t = v₃(p + 1)` — and the roots must come back with a zero `s`-part. The tests
   probe the radical and random routes **directly**: a polynomial the oracle says splits

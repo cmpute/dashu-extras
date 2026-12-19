@@ -982,8 +982,9 @@ mod tests {
         }
     }
 
-    /// `Σ cᵢ·xⁱ` at the `UBig` level, reduced into the ring — an oracle independent of
-    /// Horner's loop and of the backend's own arithmetic.
+    /// `Σ cᵢ·xⁱ` at the `UBig` level, reduced with `%` — the same Horner recurrence on
+    /// plain integers: independent of the backend's arithmetic and of the ring's entry
+    /// and exit, not of the recurrence.
     fn eval_oracle(coeffs: &[UBig], x: &UBig, m: &UBig) -> UBig {
         let mut acc = UBig::ZERO;
         for c in coeffs.iter().rev() {

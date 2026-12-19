@@ -1,5 +1,5 @@
-//! The certified prime-field surface: [`FpRing`](crate::fp::FpRing) and
-//! [`FpPoly`](crate::fp::FpPoly) — 𝔽_p as a ring whose modulus passed `is_probable_prime`,
+//! The certified prime-field surface: [`FpRing`] and
+//! [`FpPoly`] — 𝔽_p as a ring whose modulus passed `is_probable_prime`,
 //! and polynomials over it whose division, gcd and factorization are infallible
 //! (`PERF.md` #7).
 //!
@@ -24,9 +24,11 @@
 //!
 //! "Prime" is [`is_probable_prime`](dashu_ntheory::is_probable_prime): trial division, the
 //! proven Miller–Rabin base sets through 2⁶⁴, and BPSW beyond — a probable prime, the
-//! strongest statement `dashu-ntheory` makes. A composite that passes it would turn the
-//! `expect`s behind this surface into panics, which is exactly what the name promises: the
-//! infallibility is as good as the primality test, and no better.
+//! strongest statement `dashu-ntheory` makes. A composite that passes it (none is known)
+//! would void every promise on this surface: the `expect`s behind it may panic, and where
+//! the kernels meet only units they compute on, over a ring that is not a field, and a
+//! wrong answer comes out instead. The infallibility is as good as the primality test,
+//! and no better.
 //!
 //! # Root finding under a contract
 //!
@@ -215,6 +217,12 @@ impl<C: FpCoefficient> FpRing<C> {
 /// The zero polynomial keeps the crate's conventions: it is not irreducible, it has
 /// neither a factorization nor roots ([`factor`](Self::factor) and its kin panic), and
 /// division *by* it panics like everywhere else.
+///
+/// Equality is [`PolyInCtx`]'s: the coefficient lists'. Two of different lengths are
+/// unequal; two of one length are compared element by element, with dashu-int's
+/// comparison — which panics on two ring instances, ring identity being equality for it.
+/// The zero polynomial has an empty list, and so equals every zero polynomial, whatever
+/// the ring.
 #[derive(Clone, PartialEq, Eq)]
 pub struct FpPoly<C: FpCoefficient> {
     inner: PolyInCtx<C>,
@@ -233,7 +241,8 @@ impl<C: FpCoefficient + fmt::Debug> fmt::Debug for FpPoly<C> {
 
 /// Unwraps a `TryField`-shaped result over the certified field: a non-unit cannot occur
 /// over 𝔽_p. The `expect` is unreachable unless the modulus passed `is_probable_prime`
-/// without being prime.
+/// without being prime — and it is then only the first thing that can go wrong: where the
+/// kernels meet a unit they simply compute on, over a ring that is not a field.
 fn certified<T>(r: Result<T, NonInvertible>) -> T {
     r.expect("certified prime modulus: every nonzero element is a unit")
 }
@@ -479,8 +488,10 @@ impl<C: FpCoefficient> FpPoly<C> {
     }
 
     /// The inverse of `self` modulo `modulus`: the `u` with `u·self ≡ 1 (mod modulus)`,
-    /// or `None` when the two are not coprime — which over 𝔽_p means a shared factor, or
-    /// a zero input.
+    /// or `None` when the two are not coprime — which over 𝔽_p means a shared factor.
+    /// A `modulus` that is a nonzero constant is a unit: everything is invertible modulo
+    /// it, the zero polynomial included (the quotient ring is the zero ring, where `1 = 0`),
+    /// and the inverse is `0`; a zero `self` has an inverse modulo no other modulus.
     pub fn inverse(&self, modulus: &Self) -> Option<Self> {
         certified(self.inner.inverse(&modulus.inner)).map(|inner| Self { inner })
     }
@@ -766,10 +777,12 @@ mod tests {
 
     #[test]
     fn construction_and_ring_identity() {
-        // `foreign` and `other` are declared before `ring`: adopt's argument makes the
-        // element type's lifetime cover all three rings, and the types only check that.
+        // `foreign`, `other` and `eleven` are declared before `ring`: adopt's argument and
+        // the comparisons below make the element type's lifetime cover all four rings, and
+        // the types only check that.
         let foreign = ConstDivisor::new(UBig::from(15u8));
         let other = ConstDivisor::new(UBig::from(7u8));
+        let eleven = ConstDivisor::new(UBig::from(11u8));
         let ring = ConstDivisor::new(UBig::from(7u8));
         let fp = FpBarrettRing::new(&ring).unwrap();
         assert_eq!(fp.modulus(), UBig::from(7u8));
@@ -817,6 +830,18 @@ mod tests {
         assert_eq!(adopted.ring().modulus(), UBig::from(7u8));
         let stranger = PolyInCtx::from_vec(&foreign, vec![foreign.reduce(1), foreign.reduce(1)]);
         assert!(std::panic::catch_unwind(|| fp.adopt(stranger)).is_err());
+
+        // Equality is PolyInCtx's: the zero polynomial is every ring's zero (an empty
+        // coefficient list compares no elements, so even another modulus' zero is equal),
+        // while two nonzero polynomials of the same length over two ring instances are not
+        // comparable — the elements' comparison, dashu-int's, panics on two rings (a
+        // length mismatch answers false before any element is looked at).
+        let fp_other = FpBarrettRing::new(&other).unwrap();
+        assert_eq!(fp.zero(), fp_other.zero());
+        assert_eq!(fp.zero(), FpBarrettRing::new(&eleven).unwrap().zero());
+        assert_ne!(f, fp_other.poly(vec![other.reduce(5), other.reduce(1)]));
+        let g = fp_other.poly(vec![other.reduce(5), other.reduce(0), other.reduce(1)]);
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f == g)).is_err());
 
         // The ways back out.
         assert_eq!(*f.inner().ctx(), *fp.ctx());
@@ -1029,6 +1054,12 @@ mod tests {
         let modulus = fp.monomial(2).add(&fp.one());
         let inv = l.inverse(&modulus).unwrap();
         assert_eq!(l.mul(&inv).rem(&modulus), fp.one());
+        // The zero polynomial is its own inverse modulo a (unit) constant — the quotient
+        // ring is the zero ring — and has none modulo anything of positive degree.
+        assert_eq!(fp.zero().inverse(&c), Some(fp.zero()));
+        assert_eq!(fp.zero().inverse(&l), None);
+        assert_eq!(fp.zero().inverse(&fp.zero()), None);
+        assert_eq!(l.inverse(&c), Some(fp.zero()));
     }
 
     #[test]
@@ -1116,6 +1147,10 @@ mod tests {
                 let splits = f.factor().iter().all(|(g, _)| g.degree() == Some(1));
                 let roots = f.roots();
                 assert_eq!(f.roots_split(), splits.then(|| roots.clone()));
+                // The draws derive from the coefficients: a second call answers the same.
+                assert_eq!(f.roots_split(), f.roots_split());
+                let first = f.root_split();
+                assert_eq!(f.root_split(), first);
                 match f.root_split() {
                     Some(r) => {
                         assert!(roots.contains(&r));

@@ -7,18 +7,19 @@
 //!
 //! # The q-th root
 //!
-//! [`nth_root`](crate::fp_ext::nth_root) takes the prime factors of `q` one at a time.
+//! [`nth_root`] takes the prime factors of `q` one at a time.
 //! When `gcd(q, p − 1) = 1` the q-th power map is a bijection and each prime factor of
 //! `q` costs one power. For a prime `q | p − 1` a q-th power is recognizable
 //! (`a^((p−1)/q) == 1`) and has `q` roots; when `q² | p − 1` the rest is a q-th root
 //! *inside the Sylow-q subgroup*, which is a discrete logarithm taken digit by digit in
-//! base `q` — Tonelli–Shanks is exactly the case `q = 2`. A deterministic, bounded search
-//! supplies the subgroup's generator.
+//! base `q` — Tonelli–Shanks is exactly the case `q = 2`. A deterministic search supplies
+//! the subgroup's generator: its first candidates as they come, then — over a
+//! probable-prime modulus only — on to the modulus.
 //!
 //! # The quadratic extension
 //!
-//! [`QuadraticExt`](crate::fp_ext::QuadraticExt) is the ring handle — the base ring plus a
-//! quadratic non-residue `c` — and [`QuadraticExtElem`](crate::fp_ext::QuadraticExtElem)
+//! [`QuadraticExt`] is the ring handle — the base ring plus a
+//! quadratic non-residue `c` — and [`QuadraticExtElem`]
 //! its elements `re + im·s` with `s² = c`. Product, square, power, inverse (through the
 //! norm), conjugate (which is the Frobenius `a ↦ a^p`) and the q-th root. When the cubic
 //! needs a cube root that `𝔽_p` cannot hold, this is where it is taken.
@@ -33,9 +34,10 @@
 //! # The modulus is assumed prime
 //!
 //! This is the caller's contract, discharged once by the certified surface
-//! ([`FpRing`](crate::fp::FpRing)). Nothing here can return a *wrong* root when it is
-//! violated: every result is verified by powering back, and a failed search or a failed
-//! check is `None`.
+//! ([`FpRing`]). Nothing here can return a *wrong* root when it is
+//! violated: every result is verified by powering back, a failed search or a failed check
+//! is `None`, and the searches that could run to the modulus stop after their first
+//! candidates unless the modulus is a probable prime.
 
 use core::fmt;
 
@@ -43,15 +45,19 @@ use dashu_base::BitTest;
 use dashu_int::UBig;
 use dashu_int::modular::Reduced;
 use dashu_int::monty::Montgomery;
+use dashu_ntheory::is_probable_prime;
 
 use crate::factor_fp::FpCoefficient;
 use crate::ring::TryField;
 
-/// How many candidates the generator search in the Sylow-q subgroup tries before giving
-/// up. In a field each candidate is a q-th power with probability `1/q`, so the bound is
-/// astronomically slack for an honest modulus; it only keeps a modulus that is not prime
-/// from looping.
-const GENERATOR_TRIES: u64 = 64;
+/// How many candidates a search takes before it asks whether the modulus is a probable
+/// prime — the generator search in [`prime_root`] and the scan in
+/// [`QuadraticExt::least_nonresidue`]. For an honest modulus the first candidate almost
+/// always serves (one candidate in `q` is a q-th power), so the question is rarely asked.
+/// Past this count a search goes on to the modulus over a probable prime, and stops over
+/// anything else: a composite may have no generator at all, and the search would run to
+/// the modulus.
+const FIRST_CANDIDATES: u64 = 64;
 /// The largest prime factor `q` may have. The hard case of the root — `q²` dividing the
 /// group order — tabulates the `q` q-th roots of unity and looks its digits up there, and
 /// the light cases search for an integer linearly in `q`: the right tools for the small
@@ -60,9 +66,10 @@ const GENERATOR_TRIES: u64 = 64;
 const ROOT_PRIME_MAX: u64 = 1 << 16;
 
 /// A field's multiplicative group as the Adleman–Manders–Miller kernel sees it: a one, a
-/// product, a power, the group's order, and a deterministic stream of candidates for the
-/// q-th-power non-residue search. Implemented for every [`FpCoefficient`] and for
-/// [`QuadraticExtElem`], so one kernel serves `𝔽_p` and `𝔽_p²`.
+/// product, a power, the group's order, the characteristic and whether it is a probable
+/// prime, and a deterministic stream of candidates for the q-th-power non-residue search.
+/// Implemented for every [`FpCoefficient`] and for [`QuadraticExtElem`], so one kernel
+/// serves `𝔽_p` and `𝔽_p²`.
 ///
 /// Nothing here inverts — the kernel below never needs an inverse, which is what keeps it
 /// total over a ring that turns out not to be a field: it answers `None`, never panics.
@@ -76,6 +83,12 @@ trait PowField: Sized + Clone + PartialEq {
     /// The order of the multiplicative group — `p − 1` over `𝔽_p`, `p² − 1` over its
     /// quadratic extension.
     fn group_order_in(ctx: &Self::Ctx) -> UBig;
+    /// The characteristic: the base field's modulus, for both fields. It bounds the
+    /// candidate stream — `j` runs below it.
+    fn modulus_in(ctx: &Self::Ctx) -> UBig;
+    /// Whether that modulus is an [`is_probable_prime`] one — what a search needs to go on
+    /// past its first [`FIRST_CANDIDATES`] candidates.
+    fn prime_modulus_in(ctx: &Self::Ctx) -> bool;
     /// The `j`-th candidate of the q-th-power non-residue search (`j ≥ 2`).
     fn candidate_in(j: u64, ctx: &Self::Ctx) -> Self;
 }
@@ -99,6 +112,14 @@ impl<C: FpCoefficient> PowField for C {
         C::modulus(ctx) - UBig::ONE
     }
 
+    fn modulus_in(ctx: &Self::Ctx) -> UBig {
+        C::modulus(ctx)
+    }
+
+    fn prime_modulus_in(ctx: &Self::Ctx) -> bool {
+        is_probable_prime(&C::modulus(ctx))
+    }
+
     fn candidate_in(j: u64, ctx: &Self::Ctx) -> Self {
         C::from_word(j, ctx)
     }
@@ -106,8 +127,9 @@ impl<C: FpCoefficient> PowField for C {
 
 /// The q-th root of `a` in the ring `ctx` designates (assumed to be `𝔽_p`) — the
 /// Adleman–Manders–Miller root extraction, for any `q ≥ 1`: `Some(r)` with `r^q == a`, or
-/// `None` when `a` is not a q-th power, or when `q` has a prime factor above `2¹⁶` (see
-/// below). The ring handle is taken by value: it is a reference for both backends.
+/// `None` when `a` is not a q-th power, when `q` has a prime factor above `2¹⁶` (see
+/// below), or over a modulus that is not prime. The ring handle is taken by value: it is a
+/// reference for both backends.
 ///
 /// How the modulus is read:
 ///
@@ -119,7 +141,8 @@ impl<C: FpCoefficient> PowField for C {
 ///   membership test. For `t ≥ 2` the power `a^s` is spent on that test up front (the
 ///   rest needs it anyway), and the rest is a q-th root inside the Sylow-q subgroup — a
 ///   discrete logarithm digit by digit in base `q`, against the `q`-th roots of unity, in
-///   multiplications only. A deterministic search supplies the subgroup's generator.
+///   multiplications only. A deterministic search supplies the subgroup's generator (see
+///   below).
 /// - composite `q`: the prime factors of `q` are taken one at a time (`dashu-ntheory`'s
 ///   `factor` — the statements about ℤ are that crate's), each root verified by powering
 ///   back. The composition is a q-th root whichever way the intermediate roots of unity
@@ -129,6 +152,15 @@ impl<C: FpCoefficient> PowField for C {
 /// q-th roots of unity and the integer `k` above is searched for linearly in `q` — the
 /// right tools for the small `q` of a radical (2, 3, 5, 7), the wrong ones for a large
 /// one. A `q` with a larger prime factor is refused (`None`), whatever `a` is.
+///
+/// Over a probable prime the answer is exact: `Some` if and only if `a` is a q-th power.
+/// The generator search takes its first 64 candidates as they come and then asks
+/// [`is_probable_prime`] once; a probable prime lets it run on to the modulus, because a
+/// field always has a generator and the small candidates are all q-th powers only for a
+/// prime chosen to make them so — such primes exist (for `q = 2`: every prime in the
+/// right classes modulo `8·3·5⋯61`), and a count fixed in advance would answer `None` for
+/// every q-th power in them. A composite may have no element of order `q^t` at all, and
+/// the search stops there.
 ///
 /// `q = 2` is the square root — the general-p analogue of Tonelli–Shanks — but
 /// [`sqrt_in`](FpCoefficient::sqrt_in) is dashu-int's own, with its closed forms: use
@@ -234,19 +266,33 @@ fn prime_root<F: PowField>(a: &F, q: u64, order: &UBig, ctx: &F::Ctx) -> Option<
     // A generator of the Sylow-q subgroup: b = candidate^s must have order exactly q^t,
     // i.e. b^(q^(t−1)) ≠ 1 — the same test that makes the candidate a q-th-power
     // non-residue. Then ω = b^(q^(t−1)) is a primitive q-th root of unity.
-    let mut generator = None;
-    for j in 2..GENERATOR_TRIES + 2 {
+    //
+    // The search takes its first FIRST_CANDIDATES candidates as they come. Past them it
+    // asks once whether the modulus is a probable prime, and only that lets it run on to
+    // the modulus: a field has a generator, and the small candidates are all q-th powers
+    // only for a prime chosen to make them so — while a composite may have none, and the
+    // search would run to the modulus.
+    let mut j = 2;
+    let mut licence = None;
+    let (b, omega) = loop {
         let b = F::pow_in(&F::candidate_in(j, ctx), &s, ctx);
         let mut omega = b.clone();
         for _ in 1..t {
             omega = pow_q(&omega);
         }
         if omega != one {
-            generator = Some((b, omega));
-            break;
+            break (b, omega);
         }
-    }
-    let (b, omega) = generator?;
+        j += 1;
+        if j >= FIRST_CANDIDATES + 2 {
+            if !*licence.get_or_insert_with(|| F::prime_modulus_in(ctx)) {
+                return None;
+            }
+            if j >= u64::try_from(&F::modulus_in(ctx)).unwrap_or(u64::MAX) {
+                return None;
+            }
+        }
+    };
     let mut roots_of_unity = vec![one.clone()];
     for _ in 1..q {
         let last = roots_of_unity[roots_of_unity.len() - 1].clone();
@@ -342,11 +388,31 @@ pub type Fp2Barrett<'a> = QuadraticExt<Reduced<'a>>;
 pub type Fp2Monty<'a> = QuadraticExt<Montgomery<'a>>;
 
 /// An element `re + im·s` of a [`QuadraticExt`]: `𝔽_p²` in the basis `1, s` with `s² = c`.
-#[derive(Clone, PartialEq, Eq)]
+///
+/// The element remembers its extension — the non-residue `c` — and an operation that
+/// depends on `s² = c` refuses an element of another extension with a panic, the way
+/// dashu-int refuses a value of another ring: one value, one extension. Two extensions of
+/// one base ring share this element type, and passing one's element to the other's method
+/// is what the check is for.
+#[derive(Clone)]
 pub struct QuadraticExtElem<C> {
     re: C,
     im: C,
+    /// The extension's non-residue: which field this element belongs to.
+    c: C,
 }
+
+impl<C: FpCoefficient> PartialEq for QuadraticExtElem<C> {
+    /// Equality within one extension — both coordinates, and the extension itself: an
+    /// element is never equal to one of another extension, whatever its coordinates. The
+    /// coordinates are compared with the base ring's own comparison, which panics on two
+    /// base-ring instances as dashu-int does.
+    fn eq(&self, other: &Self) -> bool {
+        self.re == other.re && self.im == other.im && self.c == other.c
+    }
+}
+
+impl<C: FpCoefficient> Eq for QuadraticExtElem<C> {}
 
 impl<C: FpCoefficient> QuadraticExtElem<C> {
     /// The coefficient of `1`.
@@ -364,30 +430,50 @@ impl<C: FpCoefficient> QuadraticExtElem<C> {
         self.im.is_zero().then(|| self.re.clone())
     }
 
+    /// The check before a coordinatewise operation: both elements of one extension.
+    fn assert_same_extension(&self, other: &Self) {
+        assert!(
+            self.c == other.c,
+            "one value, one extension: the elements belong to different extensions"
+        );
+    }
+
     /// The conjugate `re − im·s` — which is also the Frobenius image `self^p`.
     pub fn conj(&self) -> Self {
         Self {
             re: self.re.clone(),
             im: -self.im.clone(),
+            c: self.c.clone(),
         }
     }
 
-    /// The sum `self + other` (coordinatewise; the extension is a ring).
+    /// The sum `self + other` (coordinatewise; the extension is a ring). Panics if the two
+    /// belong to different extensions.
     pub fn add(&self, other: &Self) -> Self {
+        self.assert_same_extension(other);
         let mut re = self.re.clone();
         re += &other.re;
         let mut im = self.im.clone();
         im += &other.im;
-        Self { re, im }
+        Self {
+            re,
+            im,
+            c: self.c.clone(),
+        }
     }
 
-    /// The difference `self − other`.
+    /// The difference `self − other`. Panics if the two belong to different extensions.
     pub fn sub(&self, other: &Self) -> Self {
+        self.assert_same_extension(other);
         let mut re = self.re.clone();
         re -= &other.re;
         let mut im = self.im.clone();
         im -= &other.im;
-        Self { re, im }
+        Self {
+            re,
+            im,
+            c: self.c.clone(),
+        }
     }
 
     /// The additive inverse `−self`.
@@ -395,6 +481,7 @@ impl<C: FpCoefficient> QuadraticExtElem<C> {
         Self {
             re: -self.re.clone(),
             im: -self.im.clone(),
+            c: self.c.clone(),
         }
     }
 
@@ -416,6 +503,12 @@ impl<C: FpCoefficient> QuadraticExt<C> {
     /// one Jacobi symbol to recognize; a square costs dashu-int's full square root to
     /// *reject*, which is why [`least_nonresidue`](Self::least_nonresidue) avoids naming
     /// one blindly.
+    ///
+    /// The base modulus is assumed prime, as everywhere in this module; this one test is
+    /// `sqrt`'s `None`. Over a composite that answer also covers the squares dashu-int
+    /// cannot unwrap and the non-units, and either would be accepted here — the
+    /// "extension" would not be a field: nonzero elements of zero norm would exist, and
+    /// [`inv`](Self::inv) would refuse them.
     pub fn new(ctx: C::Ctx, nonresidue: C) -> Option<Self> {
         C::sqrt_in(&nonresidue, &ctx).is_none().then(|| {
             let residue = nonresidue.residue_ubig();
@@ -442,9 +535,12 @@ impl<C: FpCoefficient> QuadraticExt<C> {
     ///
     /// The scan is not capped at a count of candidates: a prime can have every small odd
     /// number a square (`p ≡ 1` modulo eight times their product), and its least
-    /// non-residue is then simply further out. Recognizing a square is dashu-int's `sqrt`
-    /// (a full root, against one Jacobi symbol for a non-residue), which carries its own
-    /// assumption that a prime has a non-residue below `2¹⁶`.
+    /// non-residue is then simply further out. Past its first 64 candidates it asks
+    /// [`is_probable_prime`] once, and goes on to the modulus over a probable prime only —
+    /// a modulus that is not one gets `None` there, instead of a scan that may have no
+    /// end. Recognizing a square is dashu-int's `sqrt` (a full root, against one Jacobi
+    /// symbol for a non-residue), which carries its own assumption that a prime has a
+    /// non-residue below `2¹⁶`.
     pub fn least_nonresidue(ctx: C::Ctx) -> Option<Self> {
         let p = C::modulus(&ctx);
         if !p.bit(0) {
@@ -463,17 +559,20 @@ impl<C: FpCoefficient> QuadraticExt<C> {
                 // would be. A prime always has an odd non-residue below it, and the scan
                 // ends there at the latest.
                 let limit = u64::try_from(&p).unwrap_or(u64::MAX);
-                let mut found = None;
+                let mut licence = None;
                 let mut j = 3;
-                while j < limit {
+                loop {
                     let c = C::from_word(j, &ctx);
                     if C::sqrt_in(&c, &ctx).is_none() {
-                        found = Some(c);
-                        break;
+                        break c;
                     }
                     j += 2;
+                    if j >= 2 * FIRST_CANDIDATES + 3
+                        && (!*licence.get_or_insert_with(|| is_probable_prime(&p)) || j >= limit)
+                    {
+                        return None;
+                    }
                 }
-                found?
             }
         };
         Self::new(ctx, nonresidue)
@@ -496,7 +595,20 @@ impl<C: FpCoefficient> QuadraticExt<C> {
 
     /// The element `re + im·s`.
     pub fn elem(&self, re: C, im: C) -> QuadraticExtElem<C> {
-        QuadraticExtElem { re, im }
+        QuadraticExtElem {
+            re,
+            im,
+            c: self.nonresidue.clone(),
+        }
+    }
+
+    /// The check every operation that depends on `s² = c` runs first: `a` was made by
+    /// this extension (or by one with the same non-residue over the same base ring).
+    fn owns(&self, a: &QuadraticExtElem<C>) {
+        assert!(
+            a.c == self.nonresidue,
+            "one value, one extension: the element belongs to another extension"
+        );
     }
 
     /// The base-field element `x`, embedded.
@@ -515,8 +627,11 @@ impl<C: FpCoefficient> QuadraticExt<C> {
     }
 
     /// The product: `(a₀ + a₁s)(b₀ + b₁s) = (a₀b₀ + c·a₁b₁) + (a₀b₁ + a₁b₀)s`, in three
-    /// base-field products (Karatsuba) and the reduction of the `s²` term.
+    /// base-field products (Karatsuba) and the reduction of the `s²` term. Panics if `a`
+    /// or `b` belongs to another extension.
     pub fn mul(&self, a: &QuadraticExtElem<C>, b: &QuadraticExtElem<C>) -> QuadraticExtElem<C> {
+        self.owns(a);
+        self.owns(b);
         let p0 = a.re.clone() * &b.re;
         let p1 = a.im.clone() * &b.im;
         let mut s = a.re.clone();
@@ -529,16 +644,18 @@ impl<C: FpCoefficient> QuadraticExt<C> {
         let mut im = p2;
         im -= &p0;
         im -= &p1;
-        QuadraticExtElem { re, im }
+        self.elem(re, im)
     }
 
-    /// The square `a²`.
+    /// The square `a²`. Panics if `a` belongs to another extension.
     pub fn sqr(&self, a: &QuadraticExtElem<C>) -> QuadraticExtElem<C> {
         self.mul(a, a)
     }
 
-    /// The power `a^exp` by binary powering (`pow(0)` is the identity).
+    /// The power `a^exp` by binary powering (`pow(0)` is the identity). Panics if `a`
+    /// belongs to another extension.
     pub fn pow(&self, a: &QuadraticExtElem<C>, exp: &UBig) -> QuadraticExtElem<C> {
+        self.owns(a);
         let mut result = self.one();
         for i in (0..exp.bit_len()).rev() {
             result = self.sqr(&result);
@@ -550,22 +667,20 @@ impl<C: FpCoefficient> QuadraticExt<C> {
     }
 
     /// The norm `N(a) = a·conj(a) = re² − c·im²`, an element of the base field (which is
-    /// also `a^(p+1)`).
+    /// also `a^(p+1)`). Panics if `a` belongs to another extension.
     pub fn norm(&self, a: &QuadraticExtElem<C>) -> C {
+        self.owns(a);
         let mut n = a.re.clone() * &a.re;
         n -= &self.scale(&(a.im.clone() * &a.im));
         n
     }
 
     /// The inverse `conj(a)/N(a)`, or `None` for the zero element (its norm does not
-    /// invert).
+    /// invert). Panics if `a` belongs to another extension.
     pub fn inv(&self, a: &QuadraticExtElem<C>) -> Option<QuadraticExtElem<C>> {
         let norm_inv = TryField::inv_in(&self.norm(a), &self.ctx)?;
         let conj = a.conj();
-        Some(QuadraticExtElem {
-            re: conj.re * &norm_inv,
-            im: conj.im * &norm_inv,
-        })
+        Some(self.elem(conj.re * &norm_inv, conj.im * &norm_inv))
     }
 
     /// The square root of a base-field **non-residue** `d`, which lives here and not in
@@ -584,9 +699,11 @@ impl<C: FpCoefficient> QuadraticExt<C> {
     /// The q-th root of `a` in `𝔽_p²` — [`nth_root`] over the extension, where the group
     /// has order `p² − 1`: `Some(r)` with `r^q == a`, or `None` when `a` is not a q-th
     /// power or `q` has a prime factor above `2¹⁶` — the base field's bound, the kernel
-    /// being the same. `q = 0` panics, as in the base field.
+    /// being the same. `q = 0` panics, as in the base field; so does an `a` of another
+    /// extension.
     pub fn nth_root(&self, a: &QuadraticExtElem<C>, q: usize) -> Option<QuadraticExtElem<C>> {
         assert!(q > 0, "the 0-th root of an element is not defined");
+        self.owns(a);
         if q == 1 || a.is_zero() {
             return Some(a.clone());
         }
@@ -635,6 +752,14 @@ impl<C: FpCoefficient> PowField for QuadraticExtElem<C> {
         C::modulus(&ext.ctx).pow(2) - UBig::ONE
     }
 
+    fn modulus_in(ext: &Self::Ctx) -> UBig {
+        C::modulus(&ext.ctx)
+    }
+
+    fn prime_modulus_in(ext: &Self::Ctx) -> bool {
+        is_probable_prime(&C::modulus(&ext.ctx))
+    }
+
     fn candidate_in(j: u64, ext: &Self::Ctx) -> Self {
         // j + s: never a base-field element, where the search would be biased.
         ext.elem(C::from_word(j, &ext.ctx), C::one_in(&ext.ctx))
@@ -647,7 +772,6 @@ mod tests {
     use dashu_int::fast_div::ConstDivisor;
     use dashu_int::modular::Reduced;
     use dashu_int::monty::{Montgomery, MontgomeryRepr};
-    use dashu_ntheory::is_probable_prime;
 
     use crate::ring::Ring;
 
@@ -848,6 +972,72 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_generator_search_goes_past_its_first_candidates() {
+        // A prime can have every one of the kernel's first 64 candidates a q-th power. This
+        // one — 83 bits, ≡ 1 (mod 32), with a square root for every integer from 2 to 65 —
+        // has v₂(p − 1) = 5: for q = 2 the root is the hard case and no candidate generates
+        // the Sylow-2 subgroup, so a count fixed in advance answered `None` for every square
+        // in the field, 4 = 2² included. Over a probable prime the search goes on.
+        let p: UBig = "5629842305251534607196961".parse().unwrap();
+        assert!(is_probable_prime(&p));
+        let ring = ConstDivisor::new(p.clone());
+        assert_eq!(&p % &UBig::from(32u8), UBig::ONE);
+        assert_eq!(valuation_ubig(p.clone() - UBig::ONE, 2), 5);
+        for j in 2..=65u64 {
+            assert!(ring.reduce(j).sqrt().is_some(), "{j} is a square mod p");
+        }
+        let mut rng = Lcg(0x5EED_000A);
+        let r = nth_root(&ring.reduce(4), 2, &ring).expect("4 is a square");
+        assert!(r == ring.reduce(2) || r == ring.reduce(p.clone() - UBig::from(2u8)));
+        nth_root_battery::<Reduced>(&ring, 2, &mut rng, true, 8);
+        let monty = MontgomeryRepr::new(p.clone());
+        nth_root_battery::<Montgomery>(&monty, 2, &mut rng, true, 8);
+    }
+
+    #[test]
+    fn a_composite_stops_the_generator_search() {
+        // 211·421·631 is one of Chernick's Carmichael numbers: λ(n) = 1260 divides
+        // (n − 1)/2, so every unit's (n − 1)/2-th power is 1 and, for q = 2, no unit
+        // generates anything in the kernel's eyes — and the smallest non-unit is 211, past
+        // the first 64 candidates. Without the probable-prime licence the search would run
+        // on to 211; it stops and answers `None`. The licence is the base modulus's, for
+        // the extension's kernel too.
+        let n = UBig::from(56_052_361u64);
+        assert_eq!(
+            n,
+            UBig::from(211u32) * UBig::from(421u32) * UBig::from(631u32)
+        );
+        assert!(!is_probable_prime(&n));
+        let ring = ConstDivisor::new(n.clone());
+        assert_eq!(valuation_ubig(n.clone() - UBig::ONE, 2), 3);
+        for j in 2..=65u64 {
+            assert!(
+                ring.reduce(j).pow(&UBig::from(28_026_180u64)).is_one(),
+                "{j}"
+            );
+        }
+        assert!(nth_root(&ring.reduce(1), 2, &ring).is_none());
+        let nonresidue = (2u64..)
+            .map(|j| ring.reduce(j))
+            .find(|c| c.sqrt().is_none())
+            .expect("a composite has a quadratic non-residue");
+        let ext = QuadraticExt::<Reduced>::new(&ring, nonresidue).unwrap();
+        assert!(!<QuadraticExtElem<Reduced> as PowField>::prime_modulus_in(
+            &ext
+        ));
+        assert_eq!(<QuadraticExtElem<Reduced> as PowField>::modulus_in(&ext), n);
+        let ring = ConstDivisor::new(UBig::from(97u8));
+        let ext = QuadraticExt::<Reduced>::least_nonresidue(&ring).unwrap();
+        assert!(<QuadraticExtElem<Reduced> as PowField>::prime_modulus_in(
+            &ext
+        ));
+        assert_eq!(
+            <QuadraticExtElem<Reduced> as PowField>::modulus_in(&ext),
+            UBig::from(97u8)
+        );
+    }
+
     /// `(re, im)` of a polynomial of degree ≤ 1 — the view the oracle is compared in.
     fn pair<C: crate::ring::Ring>(p: &PolyInCtx<C>) -> (C, C) {
         let zero = C::zero_in(p.ctx());
@@ -997,6 +1187,66 @@ mod tests {
         let ext = QuadraticExt::<Montgomery>::least_nonresidue(&monty).unwrap();
         assert_eq!(ext.nonresidue().residue_ubig(), UBig::from(137u8));
         ext_battery_on(ext, &mut Lcg(0x5EED_0009));
+    }
+
+    #[test]
+    fn one_value_one_extension() {
+        // Two extensions of one base field share the element type, and an element
+        // remembers which one made it: equality never crosses (the same coordinates are
+        // different values in the two fields), and an operation that depends on `s² = c`
+        // refuses the other extension's element — the product would have been computed in
+        // the wrong basis, silently. The coordinatewise sum and difference check as well.
+        let ring = ConstDivisor::new(UBig::from(19u8));
+        let (e2, e3) = (
+            QuadraticExt::<Reduced>::new(&ring, ring.reduce(2)).unwrap(),
+            QuadraticExt::<Reduced>::new(&ring, ring.reduce(3)).unwrap(),
+        );
+        let (s2, s3) = (
+            e2.elem(ring.reduce(0), ring.reduce(1)),
+            e3.elem(ring.reduce(0), ring.reduce(1)),
+        );
+        // s² = c in each: the difference the check protects.
+        assert_eq!(e2.sqr(&s2).to_base(), Some(ring.reduce(2)));
+        assert_eq!(e3.sqr(&s3).to_base(), Some(ring.reduce(3)));
+        assert_ne!(s2, s3);
+        let x = e2.elem(ring.reduce(5), ring.reduce(7));
+        assert_ne!(x, e3.elem(ring.reduce(5), ring.reduce(7)));
+        assert_eq!(x, x.clone());
+        // The same non-residue over the same ring is the same extension.
+        let e2_again = QuadraticExt::<Reduced>::new(&ring, ring.reduce(2)).unwrap();
+        assert_eq!(x, e2_again.elem(ring.reduce(5), ring.reduce(7)));
+        assert_eq!(e2_again.sqr(&x), e2.sqr(&x));
+        assert_eq!(x.conj().conj(), x);
+        assert_eq!(x.add(&x).sub(&x), x);
+        let checks: Vec<Box<dyn Fn()>> = vec![
+            Box::new(|| {
+                e2.mul(&x, &s3);
+            }),
+            Box::new(|| {
+                e2.sqr(&s3);
+            }),
+            Box::new(|| {
+                e2.pow(&s3, &UBig::from(5u8));
+            }),
+            Box::new(|| {
+                e2.norm(&s3);
+            }),
+            Box::new(|| {
+                e2.inv(&s3);
+            }),
+            Box::new(|| {
+                e2.nth_root(&s3, 2);
+            }),
+            Box::new(|| {
+                x.add(&s3);
+            }),
+            Box::new(|| {
+                x.sub(&s3);
+            }),
+        ];
+        for caught in checks {
+            assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(caught)).is_err());
+        }
     }
 
     #[test]

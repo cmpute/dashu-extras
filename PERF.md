@@ -28,7 +28,7 @@ In rough value order:
 6. **Modular resultant** — the same CRT dispatch on the resultant side (switch above the
    heuristic thresholds, e.g. `deg g > 144` or `deg³·(bits₁+bits₂) > 6·10⁶`); today one
    subresultant chain runs on the raw inputs.
-7. **A certified-prime ℤ/p polynomial surface** — **landed** (2026-12, with issue #6's root
+7. **A certified-prime ℤ/p polynomial surface** — landed (2026-12, with issue #6's root
    finding): `FpRing`/`FpPoly` in `poly/src/fp.rs`. The ring constructor runs
    `dashu_ntheory::is_probable_prime` once per modulus, and division, gcd and factorization
    are infallible on the polynomials built from it, instead of `Result`-shaped through
@@ -57,18 +57,23 @@ In rough value order:
     subgroup lives in the norm-one group (order `p + 1`): `a^(p−1)`, a conjugate over an
     inverse, lands there, the base-field part is a cube root under the bijective cube map
     (`3 ∤ p − 1`), and both exponents halve. Its measured share (1024 bits,
-    `poly/examples/roots_split_bench.rs`): the `p ≡ 2 (mod 3)` cubic costs 5.6–7.8 ms at
-    `v₃(p + 1) = 1` and 35–39 ms at `v₃(p + 1) = 3`, against 1.2–5.1 ms for the in-field row.
+    `poly/examples/roots_split_bench.rs`, three runs on one machine): the `p ≡ 2 (mod 3)`
+    cubic costs 5.6–10.2 ms at `v₃(p + 1) = 1` and 36–40 ms at `v₃(p + 1) = 3`, against
+    1.2–5.2 ms for the in-field row.
 14. **A square-root plan behind `FpRing`** — every radical calls dashu-int's `sqrt`, which
     rebuilds the modulus's `SqrtPlan` on each call; at 1024 bits that call is the
     quadratic's whole cost (0.41–0.58 ms for `p ≡ 3 (mod 4)`, 1.2–1.6 ms for
     `p ≡ 1 (mod 8)`). The certified ring is the natural home for one plan per modulus; the
     plan type is per-backend, which is the only wrinkle.
-15. **The all-roots random split is splitting-bound** — a measurement, not a proposal, to
-    keep the next optimization honest: at degree ≥ 5 `roots_split` leaves out only the
-    Frobenius and distinct-degree stages and measures 0.9–2.1× against `roots` at 1024
-    bits; the one-root descent, which skips the recursion, is where that degree's win is
-    (2.3–3.6×). The splitting itself is `O(M(n)·log n·log p)` and moves with items 1 and 11.
+15. **The all-roots random split is splitting-bound** — at degree ≥ 5 `roots_split` leaves
+    out only the exact engine's Frobenius stage (`gcd(f, x^p − x)`; `roots_fp` has no
+    distinct-degree stage) and pays `squarefree_fp` up front, which the pipeline gets for
+    free; the splitting itself is the same work. Measured against `roots` at 1024 bits
+    (three runs on one machine — the exact engine's time is what moves): 0.9–3.3× for every
+    root, 2.3–6.0× for one, where the descent skips the recursion. What would move the
+    all-roots number: a squarefree pass that costs one `gcd(f, f′)` when the polynomial is
+    already squarefree — the common case under the contract — and, for the splitting
+    itself (`O(M(n)·log n·log p)`), items 1 and 11.
 
 ## dashu-algebraic
 

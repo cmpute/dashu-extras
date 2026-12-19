@@ -67,13 +67,16 @@ pub trait FpCoefficient: TryField {
     /// precision value, where [`from_word`](Self::from_word) covers the machine-word draws.
     fn from_ubig(x: UBig, ctx: &Self::Ctx) -> Self;
 
-    /// `x^exp` in the ring `ctx` designates — dashu-int's modular powering, the base of
-    /// every root formula here.
+    /// `x^exp` — dashu-int's modular powering, the base of every root formula here. In
+    /// both backends the element carries its ring, and that is the ring which computes:
+    /// `ctx` is here for the kernels' shape (the parameter [`from_word`](Self::from_word)
+    /// needs) and is the ring `x` belongs to, in every caller.
     fn pow_in(x: &Self, exp: &UBig, ctx: &Self::Ctx) -> Self;
 
-    /// A square root of `x` in the ring `ctx` designates, or `None` when `x` is a
-    /// quadratic non-residue — dashu-int's own `sqrt` (closed forms by the modulus's
-    /// residue class, Tonelli–Shanks beyond), through the backend-blind spelling.
+    /// A square root of `x`, or `None` when `x` is a quadratic non-residue — dashu-int's
+    /// own `sqrt` (closed forms by the modulus's residue class, Tonelli–Shanks beyond),
+    /// through the backend-blind spelling. As for [`pow_in`](Self::pow_in), the ring which
+    /// computes is the element's.
     fn sqrt_in(x: &Self, ctx: &Self::Ctx) -> Option<Self>;
 }
 
