@@ -45,11 +45,11 @@
 //! The statements about ℤ are this crate's. The operations on ℤ/n that they rest on —
 //! modular powering, the Jacobi symbol, the modular square root — are `dashu-int`'s, on its
 //! `Reduced` and `Montgomery` ring elements, and are not wrapped here. What is this crate's
-//! is the *batch* shape over plain values: [`invert_batch`] is the first of that family
-//! (the product and remainder trees are its planned followers), running on `dashu-int`'s
-//! rings internally without exposing ring types. A structure's own factorization lives with
-//! the structure — `IntPoly::factor` in `dashu-poly`, `QuadraticInteger::factor` in
-//! `dashu-quadratic` — built on this crate.
+//! is the *batch* shape over plain values — the product/remainder trees and [`invert_batch`]
+//! — with the inversion running on `dashu-int`'s ring machinery internally, no ring types
+//! exposed. A structure's own
+//! factorization lives with the structure — `IntPoly::factor` in `dashu-poly`,
+//! `QuadraticInteger::factor` in `dashu-quadratic` — built on this crate.
 //!
 //! # Examples
 //!

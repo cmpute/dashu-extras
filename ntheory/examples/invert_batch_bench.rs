@@ -1,10 +1,13 @@
 //! Batch-inversion benchmark: the element-by-element inverses (Barrett and Montgomery
 //! rings, both through the public API) against `invert_batch`'s dispatched batch, at the
-//! bit sizes and batch sizes of the upstream measurement. A batch of units only — the
-//! recovery path is exercised by the tests, not timed here.
+//! bit sizes and batch sizes of the upstream measurement — and, at the sizes straddling
+//! the dispatch crossover, the two backends' own ring-method batch costs plus the
+//! per-element entry/exit the values shape adds, the arithmetic `MONTY_MIN_BITS` pins.
+//! A batch of units only — the recovery path is exercised by the tests, not timed here.
 //!
 //! Run: cargo run --release -p dashu-ntheory --example invert_batch_bench
 
+use core::ops::MulAssign;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
@@ -17,6 +20,8 @@ use rand::{RngExt, SeedableRng, rngs::Xoshiro256PlusPlus};
 const BITS: &[usize] = &[128, 1024, 4096];
 /// Batch sizes of the measurement.
 const BATCH: &[usize] = &[2, 8, 32, 256];
+/// Bit sizes straddling the dispatch crossover (`MONTY_MIN_BITS` in `batch.rs`).
+const CROSSOVER_BITS: &[usize] = &[384, 512, 768, 1024, 1536, 2048];
 /// The pool of random units each modulus draws its batches from.
 const UNITS: usize = 256;
 const SEED: u64 = 0x5EED_FA11;
@@ -76,6 +81,29 @@ fn random_units(m: &UBig, bits: usize, rng: &mut Xoshiro256PlusPlus) -> Vec<UBig
     units
 }
 
+/// The ring-method batch — the closed dashu-int PR's shape — over one ring's pre-reduced
+/// elements: the prefix products built in the result slots, one inverse of the total
+/// product, the backward pass. A batch of units, `k ≥ 2`; this is the arithmetic the
+/// dispatch decides between, isolated from the values boundary.
+fn ring_batch<E: Clone + for<'x> MulAssign<&'x E>>(xs: &[E], inv: impl Fn(&E) -> E) -> Vec<E> {
+    let mut slots: Vec<E> = xs.to_vec();
+    for i in 1..xs.len() {
+        let (head, tail) = slots.split_at_mut(i);
+        let rhs = head.last().expect("i > 0");
+        tail[0] *= rhs;
+    }
+    let mut acc = inv(slots.last().expect("nonempty"));
+    for i in (1..xs.len()).rev() {
+        let (head, tail) = slots.split_at_mut(i);
+        let mut prod = acc.clone();
+        prod *= head.last().expect("i > 0");
+        tail[0] = prod;
+        acc *= &xs[i];
+    }
+    slots[0] = acc;
+    slots
+}
+
 fn main() {
     let mut rng = Xoshiro256PlusPlus::seed_from_u64(SEED);
     println!(
@@ -125,5 +153,72 @@ fn main() {
                 speedup,
             );
         }
+    }
+
+    // The dispatch arbitration: the two backends' own ring-method batches over
+    // pre-reduced elements, plus the per-element entry and exit the values shape adds
+    // on top of either — the arithmetic that decides whether a dispatch should exist at
+    // all. The measured `invert_batch` column (always the Barrett ring) anchors the
+    // barrett estimate; the monty estimate never catches up, at any size measured.
+    println!("\ndispatch crossover (k = {UNITS} units; est = ring batch + k·enter + k·exit)");
+    println!(
+        "{:>6} {:>10} {:>10} {:>9} {:>9} {:>8} {:>8} {:>10} {:>10} {:>10}",
+        "bits",
+        "ring/barr",
+        "ring/monty",
+        "ent/barr",
+        "ent/monty",
+        "ex/barr",
+        "ex/monty",
+        "est/barr",
+        "est/monty",
+        "batch"
+    );
+    for &bits in CROSSOVER_BITS {
+        let m = random_odd(bits, &mut rng);
+        let barrett = ConstDivisor::new(m.clone());
+        let monty = MontgomeryRepr::new_with_spectra(m.clone());
+        let units = random_units(&m, bits, &mut rng);
+        let bxs: Vec<_> = units.iter().map(|x| barrett.reduce(x.clone())).collect();
+        let mxs: Vec<_> = units.iter().map(|x| monty.reduce(x.clone())).collect();
+
+        let ring_barrett = bench(|| ring_batch(&bxs, |e| e.inv().unwrap()));
+        let ring_monty = bench(|| ring_batch(&mxs, |e| e.inv().unwrap()));
+        let enter_barrett = bench(|| {
+            let v: Vec<_> = units.iter().map(|x| barrett.reduce(x.clone())).collect();
+            black_box(v)
+        });
+        let enter_monty = bench(|| {
+            let v: Vec<_> = units.iter().map(|x| monty.reduce(x.clone())).collect();
+            black_box(v)
+        });
+        let exit_barrett = bench(|| {
+            for e in &bxs {
+                black_box(e.residue());
+            }
+        });
+        let exit_monty = bench(|| {
+            for e in &mxs {
+                black_box(e.residue());
+            }
+        });
+        let batch = bench(|| {
+            let r = invert_batch(&units, &m);
+            debug_assert!(r.iter().all(|r| matches!(r, Inversion::Inverse(_))));
+            r
+        });
+
+        println!(
+            "{bits:>6} {:>10} {:>10} {:>9} {:>9} {:>8} {:>8} {:>10} {:>10} {:>10}",
+            fmt_ns(ring_barrett),
+            fmt_ns(ring_monty),
+            fmt_ns(enter_barrett),
+            fmt_ns(enter_monty),
+            fmt_ns(exit_barrett),
+            fmt_ns(exit_monty),
+            fmt_ns(ring_barrett + enter_barrett + exit_barrett),
+            fmt_ns(ring_monty + enter_monty + exit_monty),
+            fmt_ns(batch),
+        );
     }
 }
