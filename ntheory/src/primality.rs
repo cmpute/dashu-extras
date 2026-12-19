@@ -17,7 +17,10 @@ const BASES_32: [u64; 3] = [2, 7, 61];
 /// The bases that prove it through 64 bits (Sinclair).
 const BASES_64: [u64; 7] = [2, 325, 9375, 28178, 450775, 9780504, 1795265022];
 
-/// A sieve of Eratosthenes over `[0, limit]`: `true` exactly at the primes.
+/// A sieve of Eratosthenes over `[0, limit]`: `true` exactly at the primes. Test-only —
+/// the public segmented sieve is [`crate::primes::prime_segments`], and this stays as the
+/// tests' independent second opinion.
+#[cfg(test)]
 pub(crate) fn sieve(limit: usize) -> Vec<bool> {
     let mut flags = vec![true; limit + 1];
     flags[0] = false;

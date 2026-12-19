@@ -87,10 +87,27 @@ upstream, this crate's engines move there):
    (the dense elimination is `O(k²·R)` over an `R·(k + R)`-bit matrix — 7% of the time and a
    few megabytes at 60 digits, a gigabyte and minutes around 90), threads, and MPQS/NFS at
    the asymptotic end.
-3. **Batch cofactor handling** — product-tree batch gcd/trial division (Bernstein-style)
-   over many values at once, for bulk `factor` workloads (the integer rings' `factor()`
-   over element norms among them); GPU-style batching stays out of scope (a CPU `std`
-   crate).
+3. **Batch cofactor handling** — the trial-division half landed (2026-12): `product_tree` /
+   `remainder_tree` / `batch_remainders` (with `product`, `primorial` and
+   `primorial_segments` above the sieve) — the primorial below 2²⁵ against 300 curve orders
+   of 4000 bits measured at about 1.0 s against about 11 s of direct `%` (11×). What stays open: the
+   **batch gcd** (Bernstein's gcd over many values at once — the same product/remainder
+   tree is its substrate, so the door stays open), and an in-crate `_with(threads)`
+   convenience — the engines are single-threaded and deterministic by decision, so the
+   crate itself spawns no threads. The parallelism is expressible without them: the
+   per-piece shape is `remainder_tree_pieces` (whose pieces are the factors of a primorial,
+   a worker to a piece), and the **level-batched piece descent** — all the pieces'
+   divisions of one level as one batch, which is what balances evenly across a thread pool
+   (the ECPP descent measured its pieces win on that shape, 71 → 18.8 ms at 24 threads) —
+   is the stepped primitives (`remainder_levels` / `step_level` / `node_residue`, which
+   `remainder_tree` and `remainder_tree_pieces` are compositions of): a consumer walks the
+   levels and feeds each level's (piece, chunk of parents) reductions to its own pool.
+   GPU-style batching stays out of scope (a CPU `std` crate).
+5. **The segmented sieve's inner clearing** — the base primes clear their multiples bit by
+   bit (`step_by` per prime per segment); word-masked clearing for the small primes (the
+   3·5·7 pattern as precomputed words) would cut the sieve's ~40 ms to 2²⁵ further.
+   Headroom only: the sieve is the cheap half of every consumer (the SIQS factor base and
+   the ECPP batch build theirs in tens of milliseconds).
 4. **Barrett/Montgomery crossover below 256 bits** — the kernels run on `MontgomeryRepr`
    at every size, untuned at the small end where `dashu-int`'s own guidance still favors
    Barrett (Montgomery pulls ahead from roughly 256 bits). Nothing depends on the choice;

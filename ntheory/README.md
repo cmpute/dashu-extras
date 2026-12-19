@@ -36,6 +36,24 @@ crate root:
 - `squarefree_part(UBig)` — the decomposition `n = f²·d₀` with `d₀` squarefree, as `(d₀, f)`:
   smooth trial division, the perfect-square shortcut, then `factor`.
 - `is_squarefree(&UBig)` — whether `n` is divisible by no square but 1.
+- `prime_segments(limit)` / `primes_up_to(limit)` — the primes by segment, and all of them
+  at once: the sieve of Eratosthenes, segmented and odd-only (`2¹⁹` numbers a segment, its
+  flags 32 KiB whatever the limit), 2 063 689 primes to 2²⁵ in about 40 ms.
+- `primorial(limit)` / `primorial_segments(limit)` — the product of the primes up to a
+  limit, whole or as one piece per sieve segment (four primes per `u128` leaf).
+- `product_tree(leaves)` / `product(values)` — the balanced product tree, and the balanced
+  product with the small factors first (the two least partial products multiplied at every
+  step).
+- `remainder_tree(x, tree)` / `batch_remainders(x, moduli)` / `remainder_tree_pieces(pieces,
+  tree)` — `x` reduced against many moduli at once, the product-tree batch trial division:
+  the product of the moduli formed once and `x` reduced against it once, so a huge `x` (a
+  primorial) costs one large division instead of one per modulus. Against 300 curve orders
+  of 4000 bits, the primorial below 2²⁵ lands in about 1.0 s where direct `%` takes about 11
+  (11×). The pieces variant reduces each factor piece on its own — no piece meets the whole
+  — and is the shape a consumer spreads across threads; the descent's own primitives
+  (`remainder_levels` / `step_level` / `node_residue`) are public too, for driving the walk
+  level by level — each level's divisions as one batch, the shape that fills a thread pool
+  evenly.
 
 Everything is deterministic — fixed bases and parameters, value-derived seeds (the rho
 constants, the sieve's polynomial groups), bit-identical across runs. Operations on ℤ/n (modular powering, the Jacobi symbol, the modular square root)
@@ -49,7 +67,8 @@ factorization lives with the structure — `IntPoly::factor` in `dashu-poly`,
 
 ```rust
 use dashu_int::UBig;
-use dashu_ntheory::{factor, is_probable_prime, is_squarefree, squarefree_part};
+use dashu_ntheory::{batch_remainders, factor, is_probable_prime, is_squarefree,
+                    primes_up_to, primorial, squarefree_part};
 
 // 2^89 − 1 is a Mersenne prime — beyond 64 bits, the verdict is BPSW's.
 let m89 = (UBig::from(1u8) << 89) - UBig::from(1u8);
@@ -68,6 +87,13 @@ assert_eq!(
     (UBig::from(10u8), UBig::from(6u8))
 );
 assert!(!is_squarefree(&UBig::from(360u16)));
+
+// The batch shapes: the primorial of the primes below 2¹⁰ reduced against every prime
+// below 100 at once — one tree descent instead of a division per modulus.
+let moduli: Vec<_> = primes_up_to(100).into_iter().map(UBig::from).collect();
+let x = primorial(1 << 10);
+let residues = batch_remainders(&x, &moduli);
+assert!(residues.iter().zip(&moduli).all(|(r, m)| &x % m == *r));
 ```
 
 ## License

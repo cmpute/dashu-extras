@@ -34,7 +34,7 @@ use num_modular::{ModularCoreOps, ModularSymbols, ModularUnaryOps, PreModInv};
 use rand::{Rng, RngExt};
 
 use crate::factor::strip_word;
-use crate::primality::sieve;
+use crate::primes::prime_segments;
 
 /// The sieve array's scale: an entry counts `SCALE·log₂` of the part divided out so far.
 const SCALE: f64 = 8.0;
@@ -95,34 +95,39 @@ fn factor_base(n: &UBig, k: usize) -> Result<FactorBase, UBig> {
         .ceil()
         .max(128.0) as usize;
     loop {
-        let flags = sieve(limit);
         let mut fb = FactorBase {
             primes: vec![2],
             roots: vec![0],
             logs: vec![SCALE as u16],
             preinv: Vec::new(),
         };
-        for p in (3..=limit).step_by(2).filter(|&p| flags[p]) {
-            let p = p as u64;
-            match n.checked_jacobi(&UBig::from(p)).expect("p is odd") {
-                0 => return Err(UBig::from(p)),
-                1 => {
-                    fb.primes.push(p);
-                    // A root of `t² ≡ n (mod p)`: dashu-int's Tonelli–Shanks on `n mod p`.
-                    let ring = ConstDivisor::new(UBig::from(p));
-                    let root = ring
-                        .reduce(n % p)
-                        .sqrt()
-                        .expect("(n/p) = 1: the root exists");
-                    fb.roots
-                        .push(u64::try_from(root.residue()).expect("a residue below p"));
-                    fb.logs.push((SCALE * (p as f64).log2()).round() as u16);
-                    fb.preinv.push(PreModInv::from(p as u32));
+        for seg in prime_segments(limit as u64) {
+            for &p in &seg {
+                if p == 2 {
+                    // The factor base's explicit head.
+                    continue;
                 }
-                _ => {}
-            }
-            if fb.primes.len() == k {
-                return Ok(fb);
+                let p = p as u64;
+                match n.checked_jacobi(&UBig::from(p)).expect("p is odd") {
+                    0 => return Err(UBig::from(p)),
+                    1 => {
+                        fb.primes.push(p);
+                        // A root of `t² ≡ n (mod p)`: dashu-int's Tonelli–Shanks on `n mod p`.
+                        let ring = ConstDivisor::new(UBig::from(p));
+                        let root = ring
+                            .reduce(n % p)
+                            .sqrt()
+                            .expect("(n/p) = 1: the root exists");
+                        fb.roots
+                            .push(u64::try_from(root.residue()).expect("a residue below p"));
+                        fb.logs.push((SCALE * (p as f64).log2()).round() as u16);
+                        fb.preinv.push(PreModInv::from(p as u32));
+                    }
+                    _ => {}
+                }
+                if fb.primes.len() == k {
+                    return Ok(fb);
+                }
             }
         }
         limit *= 2;
