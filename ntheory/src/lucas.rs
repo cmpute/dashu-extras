@@ -1,10 +1,7 @@
 //! The strong Lucas probable-prime test, with Selfridge's method-A parameters.
 
 use dashu_base::{BitTest, Gcd, SquareRootRem};
-use dashu_int::{
-    UBig,
-    monty::{Montgomery, MontgomeryRepr},
-};
+use dashu_int::{UBig, monty::MontgomeryRepr};
 use num_modular::ModularSymbols;
 
 /// The backstop of the parameter search. An input meets its `D` among the first few
@@ -17,22 +14,26 @@ const D_SEARCH_LIMIT: u64 = 10_000_000;
 /// and the strong condition on `U_d`, `V_{d·2^r}` for `n + 1 = d·2^s`.
 ///
 /// `n` is odd and at least 3. Every prime passes.
+///
+/// The sequence itself is [`MontgomeryRepr::lucas_uv`]'s: `(D/n) = −1` makes `D` a unit, so
+/// dashu-int runs it as a V-chain — one scratch allocation for the whole ladder, `P` and `Q`
+/// multiplied as plain small integers — recovering `U_d` through `D⁻¹` at the end. The
+/// strong condition needs only the `s` doublings of `V` past index `d`, and `s` is small.
 pub(crate) fn strong_lucas_selfridge(ring: &MontgomeryRepr, n: &UBig) -> bool {
     // A perfect square is composite, and no `D` has Jacobi symbol −1 modulo it: the search
     // would run to its limit.
     if n.sqrt_rem().1.is_zero() {
         return false;
     }
-    let Some((d, q)) = method_a_parameters(n) else {
+    let Some((_d, q)) = method_a_parameters(n) else {
         return false;
     };
-    let (dd, qq) = (ring.reduce(d), ring.reduce(q));
 
-    // n + 1 = d·2^s with d odd; 2⁻¹ = (n + 1)/2.
+    // n + 1 = d·2^s with d odd. |Q| = |(1 − D)/4| ≤ D_SEARCH_LIMIT/4, well inside i32.
     let n_plus_1 = n + UBig::from(1u8);
     let s = n_plus_1.trailing_zeros().expect("n is odd");
-    let inv2 = ring.reduce(&n_plus_1 >> 1usize);
-    let (u, mut v, mut qk) = lucas_uv(ring, &dd, &qq, &(&n_plus_1 >> s), &inv2);
+    let d_odd = &n_plus_1 >> s;
+    let (u, mut v, mut qk) = ring.lucas_uv(1, q as i32, &d_odd);
 
     // The strong condition: U_d ≡ 0, or V_{d·2^r} ≡ 0 for some 0 ≤ r < s.
     if u.is_zero() {
@@ -42,8 +43,10 @@ pub(crate) fn strong_lucas_selfridge(ring: &MontgomeryRepr, n: &UBig) -> bool {
         if v.is_zero() {
             return true;
         }
-        let (v_squared, qk_squared) = (v.sqr(), qk.sqr());
-        v = v_squared - qk.dbl();
+        // V_{2k} = V_k² − 2Q^k, and Q ← Q². The square of Q must be taken before `dbl`
+        // consumes it.
+        let qk_squared = qk.sqr();
+        v = v.sqr() - qk.dbl();
         qk = qk_squared;
     }
     false
@@ -84,35 +87,6 @@ fn method_a_parameters(n: &UBig) -> Option<(i64, i64)> {
     }
 }
 
-/// `(U_k, V_k, Q^k)` of the Lucas sequence with parameters `P = 1`, `Q`, where `D = 1 − 4Q`:
-/// the MSB-first ladder over the bits of `k`, starting from `(U₁, V₁, Q¹) = (1, 1, Q)`.
-/// `inv2` is `2⁻¹`.
-fn lucas_uv<'a>(
-    ring: &'a MontgomeryRepr,
-    d: &Montgomery<'a>,
-    q: &Montgomery<'a>,
-    k: &UBig,
-    inv2: &Montgomery<'a>,
-) -> (Montgomery<'a>, Montgomery<'a>, Montgomery<'a>) {
-    let one = ring.reduce(1u8);
-    let (mut u, mut v, mut qk) = (one.clone(), one, q.clone());
-    for i in (0..k.bit_len() - 1).rev() {
-        // k → 2k: U_{2k} = U_k·V_k and V_{2k} = V_k² − 2Q^k.
-        let (v_squared, qk_squared) = (v.sqr(), qk.sqr());
-        u = &u * &v;
-        v = v_squared - qk.dbl();
-        qk = qk_squared;
-        if k.bit(i) {
-            // 2k → 2k + 1: U' = (U + V)/2 and V' = (D·U + V)/2.
-            let sum = &u + &v;
-            v = &(d * u + &v) * inv2;
-            u = &sum * inv2;
-            qk = &qk * q;
-        }
-    }
-    (u, v, qk)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,15 +97,15 @@ mod tests {
         strong_lucas_selfridge(&MontgomeryRepr::new(n.clone()), &n)
     }
 
-    /// The ladder against the linear recurrences — the independent second opinion: `U₀ = 0`,
-    /// `U₁ = 1`, `V₀ = 2`, `V₁ = P`, and `X_{k+1} = P·X_k − Q·X_{k−1}`.
+    /// `(U_k, V_k, Q^k)` against the linear recurrences — the independent second opinion:
+    /// `U₀ = 0`, `U₁ = 1`, `V₀ = 2`, `V₁ = P`, and `X_{k+1} = P·X_k − Q·X_{k−1}`. The `Q`
+    /// values whose discriminant shares a factor with the modulus exercise the (U, V)
+    /// ladder fallback; the rest run the V-chain.
     #[test]
-    fn ladder_matches_the_linear_recurrences() {
+    fn sequence_matches_the_linear_recurrences() {
         for n in [101u64, 1001, 9973, 1_000_003] {
             let ring = MontgomeryRepr::new(UBig::from(n));
-            let inv2 = ring.reduce((n >> 1) + 1);
             for q in [-7i64, -2, -1, 1, 2, 3, 10] {
-                let (dd, qq) = (ring.reduce(1 - 4 * q), ring.reduce(q));
                 // The recurrences in plain residue arithmetic: (cur − Q·prev) mod n.
                 let q_mod = q.rem_euclid(n as i64) as u64;
                 let step = |cur: u64, prev: u64| -> u64 {
@@ -141,7 +115,7 @@ mod tests {
                 let (mut v_prev, mut v) = (2 % n, 1);
                 let mut qk = q_mod;
                 for k in 1..=150u64 {
-                    let (lu, lv, lq) = lucas_uv(&ring, &dd, &qq, &UBig::from(k), &inv2);
+                    let (lu, lv, lq) = ring.lucas_uv(1, q as i32, &UBig::from(k));
                     assert_eq!(
                         (lu.residue(), lv.residue(), lq.residue()),
                         (UBig::from(u), UBig::from(v), UBig::from(qk)),
@@ -180,7 +154,7 @@ mod tests {
         );
     }
 
-    /// The Mersenne primes 2⁶¹ − 1 and 2⁸⁹ − 1 pass — the ladder and the strong condition
+    /// The Mersenne primes 2⁶¹ − 1 and 2⁸⁹ − 1 pass — the V-chain and the strong condition
     /// at size.
     #[test]
     fn large_primes_pass() {

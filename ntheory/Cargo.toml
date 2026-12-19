@@ -25,7 +25,7 @@ default = []
 dashu-base = { version = "0.6", default-features = false, features = ["std"] }
 # 0.6.3 is the `sqrt` release (0.6.2 brought `ModularSymbols`): the pin the kernels and the
 # consumers of the modular ring are written against.
-dashu-int = { version = "0.6.3", default-features = false, features = ["std"] }
+dashu-int = { version = "0.6.4", default-features = false, features = ["std"] }
 # The Jacobi symbol's trait (`ModularSymbols` — `dashu-int` implements it for `UBig` but does
 # not re-export it) and the word-sized modular kernels of the sieve (`mulm`, `invm`) with the
 # candidates' divisibility test (`PreModInv`): a trait method is callable only with the trait
