@@ -7,12 +7,13 @@
 //!
 //! # The q-th root
 //!
-//! [`nth_root`](crate::fp_ext::nth_root) reads the modulus in two cases. When
-//! `q ∤ p − 1` the q-th power map is a bijection and the root is one power. When
-//! `q | p − 1` a q-th power is recognizable (`a^((p−1)/q) == 1`) and has `q` roots; two
-//! more powers reduce the problem to a q-th root *inside the Sylow-q subgroup*, which is a
-//! discrete logarithm taken digit by digit in base `q` — Tonelli–Shanks is exactly the
-//! case `q = 2`. A deterministic, bounded search supplies the subgroup's generator.
+//! [`nth_root`](crate::fp_ext::nth_root) takes the prime factors of `q` one at a time.
+//! When `gcd(q, p − 1) = 1` the q-th power map is a bijection and each prime factor of
+//! `q` costs one power. For a prime `q | p − 1` a q-th power is recognizable
+//! (`a^((p−1)/q) == 1`) and has `q` roots; when `q² | p − 1` the rest is a q-th root
+//! *inside the Sylow-q subgroup*, which is a discrete logarithm taken digit by digit in
+//! base `q` — Tonelli–Shanks is exactly the case `q = 2`. A deterministic, bounded search
+//! supplies the subgroup's generator.
 //!
 //! # The quadratic extension
 //!
@@ -46,10 +47,17 @@ use dashu_int::monty::Montgomery;
 use crate::factor_fp::FpCoefficient;
 use crate::ring::TryField;
 
-/// How many candidates the q-th-power non-residue search tries before giving up. In a
-/// field each candidate fails with probability `1/q`, so the bound is astronomically
-/// slack for an honest modulus; it only keeps a modulus that is not prime from looping.
-const NON_RESIDUE_TRIES: u64 = 64;
+/// How many candidates the generator search in the Sylow-q subgroup tries before giving
+/// up. In a field each candidate is a q-th power with probability `1/q`, so the bound is
+/// astronomically slack for an honest modulus; it only keeps a modulus that is not prime
+/// from looping.
+const GENERATOR_TRIES: u64 = 64;
+/// The largest prime factor `q` may have. The hard case of the root — `q²` dividing the
+/// group order — tabulates the `q` q-th roots of unity and looks its digits up there, and
+/// the light cases search for an integer linearly in `q`: the right tools for the small
+/// `q` of a radical (2, 3, 5, 7), the wrong ones for a large one. A prime factor above
+/// this bound is refused (`None`) before any of that starts.
+const ROOT_PRIME_MAX: u64 = 1 << 16;
 
 /// A field's multiplicative group as the Adleman–Manders–Miller kernel sees it: a one, a
 /// product, a power, the group's order, and a deterministic stream of candidates for the
@@ -98,14 +106,14 @@ impl<C: FpCoefficient> PowField for C {
 
 /// The q-th root of `a` in the ring `ctx` designates (assumed to be `𝔽_p`) — the
 /// Adleman–Manders–Miller root extraction, for any `q ≥ 1`: `Some(r)` with `r^q == a`, or
-/// `None` when `a` is not a q-th power. The ring handle is taken by value: it is a
-/// reference for both backends.
+/// `None` when `a` is not a q-th power, or when `q` has a prime factor above `2¹⁶` (see
+/// below). The ring handle is taken by value: it is a reference for both backends.
 ///
 /// How the modulus is read:
 ///
-/// - `q ∤ p − 1`: the q-th power map is a bijection, the root is unique and costs one
-///   power.
-/// - `q | p − 1`, `q` prime: write `p − 1 = q^t·s` with `q ∤ s`. One power gives a
+/// - `gcd(q, p − 1) = 1`: the q-th power map is a bijection, the root is unique, and each
+///   prime factor of `q` costs one power.
+/// - a prime `q` with `q | p − 1`: write `p − 1 = q^t·s` with `q ∤ s`. One power gives a
 ///   root of `a·a^(s·k)`, whose second factor is `1` exactly when `a` is a q-th power;
 ///   for `t = 1` that is the whole answer, and the closing check `r^q == a` is the
 ///   membership test. For `t ≥ 2` the power `a^s` is spent on that test up front (the
@@ -116,6 +124,11 @@ impl<C: FpCoefficient> PowField for C {
 ///   `factor` — the statements about ℤ are that crate's), each root verified by powering
 ///   back. The composition is a q-th root whichever way the intermediate roots of unity
 ///   are chosen.
+///
+/// The prime factors of `q` may be at most `2¹⁶`: the logarithm's table holds the `q`
+/// q-th roots of unity and the integer `k` above is searched for linearly in `q` — the
+/// right tools for the small `q` of a radical (2, 3, 5, 7), the wrong ones for a large
+/// one. A `q` with a larger prime factor is refused (`None`), whatever `a` is.
 ///
 /// `q = 2` is the square root — the general-p analogue of Tonelli–Shanks — but
 /// [`sqrt_in`](FpCoefficient::sqrt_in) is dashu-int's own, with its closed forms: use
@@ -167,6 +180,11 @@ fn nth_root_in<F: PowField>(a: &F, q: usize, ctx: &F::Ctx) -> Option<F> {
 /// `order` — the Adleman–Manders–Miller kernel. `a` is nonzero (zero is its own root).
 fn prime_root<F: PowField>(a: &F, q: u64, order: &UBig, ctx: &F::Ctx) -> Option<F> {
     debug_assert!(q >= 2);
+    // Everything below is sized by `q`: the search for k, and the table of the q-th roots
+    // of unity when q² divides the order.
+    if q > ROOT_PRIME_MAX {
+        return None;
+    }
     let one = F::one_in(ctx);
     let q_big = UBig::from(q);
     let pow_q = |x: &F| F::pow_in(x, &q_big, ctx);
@@ -217,7 +235,7 @@ fn prime_root<F: PowField>(a: &F, q: u64, order: &UBig, ctx: &F::Ctx) -> Option<
     // i.e. b^(q^(t−1)) ≠ 1 — the same test that makes the candidate a q-th-power
     // non-residue. Then ω = b^(q^(t−1)) is a primitive q-th root of unity.
     let mut generator = None;
-    for j in 2..NON_RESIDUE_TRIES + 2 {
+    for j in 2..GENERATOR_TRIES + 2 {
         let b = F::pow_in(&F::candidate_in(j, ctx), &s, ctx);
         let mut omega = b.clone();
         for _ in 1..t {
@@ -258,10 +276,11 @@ fn prime_root<F: PowField>(a: &F, q: u64, order: &UBig, ctx: &F::Ctx) -> Option<
         level = pow_q(&level);
         base = pow_q(&base);
     }
-    debug_assert!(
-        residual == one,
-        "the elimination must drive the residual to 1"
-    );
+    // Over a field the elimination is exact. Over a ring that turned out not to be one
+    // the residual can stop short, and the element the digits would give is then no root.
+    if residual != one {
+        return None;
+    }
 
     // The residual is 1, so ∏ Uᵢ^eᵢ = T⁻¹; and y = ∏ Vᵢ^eᵢ satisfies y^q = ∏ Uᵢ^eᵢ = T⁻¹ —
     // the q-th root of T⁻¹ that x₀ was missing.
@@ -418,8 +437,14 @@ impl<C: FpCoefficient> QuadraticExt<C> {
 
     /// The extension by a quadratic non-residue chosen by the modulus's residue class —
     /// `−1` when `p ≡ 3 (mod 4)`, `2` when `p ≡ 5 (mod 8)`, the least odd non-residue
-    /// (3, 5, 7, …) when `p ≡ 1 (mod 8)`. `None` for an even modulus (`𝔽₂` has no non-residue: every
-    /// element is a square) or when the scan finds none.
+    /// (3, 5, 7, …) when `p ≡ 1 (mod 8)`. `None` for an even modulus (`𝔽₂` has no
+    /// non-residue: every element is a square); for an odd prime the scan always finds one.
+    ///
+    /// The scan is not capped at a count of candidates: a prime can have every small odd
+    /// number a square (`p ≡ 1` modulo eight times their product), and its least
+    /// non-residue is then simply further out. Recognizing a square is dashu-int's `sqrt`
+    /// (a full root, against one Jacobi symbol for a non-residue), which carries its own
+    /// assumption that a prime has a non-residue below `2¹⁶`.
     pub fn least_nonresidue(ctx: C::Ctx) -> Option<Self> {
         let p = C::modulus(&ctx);
         if !p.bit(0) {
@@ -433,13 +458,20 @@ impl<C: FpCoefficient> QuadraticExt<C> {
             3 | 7 => C::zero_in(&ctx) - one,
             5 => C::from_word(2, &ctx),
             _ => {
+                // Here 2 is a square (p ≡ 1 mod 8), so an even 2k is a square exactly when
+                // k is: if every odd number below p were a square, every nonzero residue
+                // would be. A prime always has an odd non-residue below it, and the scan
+                // ends there at the latest.
+                let limit = u64::try_from(&p).unwrap_or(u64::MAX);
                 let mut found = None;
-                for j in (3..2 * NON_RESIDUE_TRIES + 3).step_by(2) {
+                let mut j = 3;
+                while j < limit {
                     let c = C::from_word(j, &ctx);
                     if C::sqrt_in(&c, &ctx).is_none() {
                         found = Some(c);
                         break;
                     }
+                    j += 2;
                 }
                 found?
             }
@@ -551,7 +583,8 @@ impl<C: FpCoefficient> QuadraticExt<C> {
 
     /// The q-th root of `a` in `𝔽_p²` — [`nth_root`] over the extension, where the group
     /// has order `p² − 1`: `Some(r)` with `r^q == a`, or `None` when `a` is not a q-th
-    /// power. `q = 0` panics, as in the base field.
+    /// power or `q` has a prime factor above `2¹⁶` — the base field's bound, the kernel
+    /// being the same. `q = 0` panics, as in the base field.
     pub fn nth_root(&self, a: &QuadraticExtElem<C>, q: usize) -> Option<QuadraticExtElem<C>> {
         assert!(q > 0, "the 0-th root of an element is not defined");
         if q == 1 || a.is_zero() {
@@ -615,6 +648,8 @@ mod tests {
     use dashu_int::modular::Reduced;
     use dashu_int::monty::{Montgomery, MontgomeryRepr};
     use dashu_ntheory::is_probable_prime;
+
+    use crate::ring::Ring;
 
     use crate::in_ctx::PolyInCtx;
 
@@ -703,18 +738,24 @@ mod tests {
 
     #[test]
     fn nth_root_over_every_valuation_of_p_minus_one() {
-        // q ∈ {3, 5, 7} against v_q(p − 1) = 0 (the bijection case) through 4, and q = 2
-        // against v_2(p − 1) = 1 through 5 (an odd prime always has p − 1 even) — every
-        // branch the kernel has, up to a four-digit discrete logarithm, on 40-bit primes
-        // found for the occasion.
+        // q ∈ {3, 5, 7} against v_q(p − 1) = 0 (the bijection case — nothing to refuse)
+        // through 4, and q = 2 against v_2(p − 1) = 1 through 5 (an odd prime always has
+        // p − 1 even) — every branch the kernel has, up to a four-digit discrete logarithm,
+        // on 40-bit primes found for the occasion.
         let mut rng = Lcg(0x5EED_0001);
-        for q in [2usize, 3, 5, 7] {
-            for t in 1..=5usize {
+        for q in [3usize, 5, 7] {
+            for t in 0..=4usize {
                 let p = prime_with_valuation(q as u64, t, &mut rng);
                 assert_eq!(valuation_ubig(UBig::from(p) - UBig::ONE, q as u64), t);
                 let ring = ConstDivisor::new(UBig::from(p));
                 nth_root_battery::<Reduced>(&ring, q, &mut rng, true, 6);
             }
+        }
+        for t in 1..=5usize {
+            let p = prime_with_valuation(2, t, &mut rng);
+            assert_eq!(valuation_ubig(UBig::from(p) - UBig::ONE, 2), t);
+            let ring = ConstDivisor::new(UBig::from(p));
+            nth_root_battery::<Reduced>(&ring, 2, &mut rng, true, 6);
         }
     }
 
@@ -773,6 +814,40 @@ mod tests {
         let _ = nth_root(&ring.reduce(2), 0, &ring);
     }
 
+    #[test]
+    fn nth_root_bounds_its_prime_factors() {
+        // `q² | p − 1` tabulates the `q` q-th roots of unity, and every case searches for
+        // its integer `k` linearly in `q`: right for a radical's 2, 3, 5, 7, wrong for a
+        // large `q`. The bound is 2¹⁶. The prime just below it is taken — 65521, on
+        // p = 65521²·10 + 1, through its table of 65521 roots of unity; the prime just
+        // above is refused before anything is sized — 65537, on p = 65537²·70 + 1 —
+        // although the powers offered are genuine q-th powers in both rings.
+        for (q, p, taken) in [
+            (65521usize, 42930014411u64, true),
+            (65537, 300656885831, false),
+        ] {
+            let p = UBig::from(p);
+            assert!(is_probable_prime(&p));
+            assert_eq!(valuation_ubig(p.clone() - UBig::ONE, q as u64), 2);
+            let ring = ConstDivisor::new(p.clone());
+            let q_big = UBig::from(q);
+            let order = p - UBig::ONE;
+            let mut rng = Lcg(0x5EED_0006);
+            for _ in 0..3 {
+                let a = Reduced::from_word(rng.next(), &&ring).pow(&q_big);
+                // A q-th power: it lies in the subgroup of index q.
+                assert!(a.pow(&(&order / &q_big)).is_one());
+                match nth_root(&a, q, &ring) {
+                    Some(r) => {
+                        assert!(taken, "q = {q} is above the bound and must be refused");
+                        assert_eq!(r.pow(&q_big), a);
+                    }
+                    None => assert!(!taken, "q = {q} is within the bound and has a root"),
+                }
+            }
+        }
+    }
+
     /// `(re, im)` of a polynomial of degree ≤ 1 — the view the oracle is compared in.
     fn pair<C: crate::ring::Ring>(p: &PolyInCtx<C>) -> (C, C) {
         let zero = C::zero_in(p.ctx());
@@ -788,6 +863,12 @@ mod tests {
     /// `a^(p+1)`, every nonzero element inverts.
     fn ext_battery<C: FpCoefficient>(ctx: &C::Ctx, rng: &mut Lcg) {
         let ext = QuadraticExt::<C>::least_nonresidue(ctx.clone()).unwrap();
+        ext_battery_on(ext, rng);
+    }
+
+    /// [`ext_battery`] over an extension the caller names.
+    fn ext_battery_on<C: FpCoefficient>(ext: QuadraticExt<C>, rng: &mut Lcg) {
+        let ctx = ext.ctx();
         let p = ext.modulus();
         let c = ext.nonresidue().clone();
         assert!(C::sqrt_in(&c, ctx).is_none(), "c must be a non-residue");
@@ -857,8 +938,12 @@ mod tests {
     #[test]
     fn quadratic_extension_against_the_polynomial_oracle() {
         let mut rng = Lcg(0x5EED_0004);
-        // Every `Scale` branch among them: 7 ≡ 3 (mod 8) gives c = −1, 13 ≡ 5 (mod 8)
-        // gives c = 2, 17 ≡ 1 (mod 8) gives c = 3, and 2^61 − 1 ≡ 7 (mod 8) scans.
+        // The non-residue choices among them: 7 ≡ 3 (mod 8) gives c = −1, 13 ≡ 5 (mod 8)
+        // gives c = 2, 17 ≡ 1 (mod 8) takes the scan and gives c = 3; 2^61 − 1 and
+        // 2^127 − 1 are both ≡ 7 (mod 8), so c = −1 again, at sizes the small-word
+        // double-and-add never sees. (No least choice here reaches the general `Elem`
+        // reduction, which needs a non-residue of 16 or more — `the_general_scale_branch`
+        // names one.)
         for p in [7u64, 13, 17, 2305843009213693951] {
             let ring = ConstDivisor::new(UBig::from(p));
             ext_battery::<Reduced>(&&ring, &mut rng);
@@ -867,6 +952,51 @@ mod tests {
         ext_battery::<Reduced>(&&ring, &mut rng);
         let monty = MontgomeryRepr::new(UBig::from(2305843009213693951u64));
         ext_battery::<Montgomery>(&&monty, &mut rng);
+    }
+
+    #[test]
+    fn the_general_scale_branch() {
+        // `Scale::Elem`: a non-residue of 16 or more, whose reduction of an `s²` term is
+        // one general product rather than a double-and-add. The least choices never get
+        // there (17's is 3), so the non-residue is named: 17 over 𝔽₂₃, and −4 over
+        // 1 000 000 007 — ≡ 3 (mod 4), where −1 is the least choice and −4 = −(2²) is a
+        // non-residue all the same — on both backends.
+        let mut rng = Lcg(0x5EED_0007);
+        let ring = ConstDivisor::new(UBig::from(23u8));
+        let ext = QuadraticExt::<Reduced>::new(&ring, ring.reduce(17)).unwrap();
+        assert_eq!(ext.nonresidue().residue(), UBig::from(17u8));
+        ext_battery_on(ext, &mut rng);
+        let ring = ConstDivisor::new(UBig::from(1_000_000_007u32));
+        let ext = QuadraticExt::<Reduced>::new(&ring, ring.reduce(1_000_000_003u32)).unwrap();
+        assert_eq!(ext.nonresidue().residue(), UBig::from(1_000_000_003u32));
+        ext_battery_on(ext, &mut rng);
+        let monty = MontgomeryRepr::new(UBig::from(1_000_000_007u32));
+        let ext = QuadraticExt::<Montgomery>::new(&monty, monty.reduce(1_000_000_003u32)).unwrap();
+        ext_battery_on(ext, &mut rng);
+    }
+
+    #[test]
+    fn least_nonresidue_scans_as_far_as_it_takes() {
+        // A prime can have every small odd number a square: p ≡ 1 (mod 8·3·5·7⋯131) makes
+        // each odd number below 131 a square, by quadratic reciprocity. The least odd
+        // non-residue of this one is 137 — past any fixed count of candidates, and found
+        // all the same, on both backends; and the extension it builds is a field.
+        let p: UBig = "92557780313262482375761436284744496670507530271662881"
+            .parse()
+            .unwrap();
+        assert!(is_probable_prime(&p));
+        let ring = ConstDivisor::new(p.clone());
+        let ext = QuadraticExt::<Reduced>::least_nonresidue(&ring).unwrap();
+        assert_eq!(ext.nonresidue().residue(), UBig::from(137u8));
+        // Every odd number below it is a square — dashu-int's roots say so.
+        for j in (3..137u64).step_by(2) {
+            assert!(ring.reduce(j).sqrt().is_some(), "{j} is a square mod p");
+        }
+        ext_battery_on(ext, &mut Lcg(0x5EED_0008));
+        let monty = MontgomeryRepr::new(p.clone());
+        let ext = QuadraticExt::<Montgomery>::least_nonresidue(&monty).unwrap();
+        assert_eq!(ext.nonresidue().residue_ubig(), UBig::from(137u8));
+        ext_battery_on(ext, &mut Lcg(0x5EED_0009));
     }
 
     #[test]

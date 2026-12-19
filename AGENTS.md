@@ -173,10 +173,14 @@ workspace-wide performance backlog lives in the repo-root `PERF.md`.
   per polynomial — and every `FpPoly` descends from the ring (its constructors, `adopt`, or
   the result of an operation), which is what makes division, gcd and factorization infallible
   on it: each is the `TryField` kernel with the impossible error removed, so surface, not
-  speed. "Certified" is a `dashu-ntheory` probable prime; a composite that passes BPSW turns
-  the `expect`s into panics, by contract. No `Deref` to `PolyInCtx` — the `Result`-shaped
-  methods would come through it and the two surfaces would mix on one value; `inner()`/
-  `into_inner()` are the explicit ways out.
+  speed. No ring handle that was never certified may travel through an `FpPoly`: `adopt`
+  takes a polynomial of the same modulus only and re-homes it into the ring's instance, and
+  panics on another modulus (wrapping a foreign polynomial unchecked would have yielded an
+  `FpRing` that never passed the test, through `ring()`). "Certified" is a `dashu-ntheory`
+  probable prime; a composite that passes BPSW turns the `expect`s into panics, by
+  contract. No `Deref` to `PolyInCtx` — the `Result`-shaped methods would come through it
+  and the two surfaces would mix on one value; `inner()`/`into_inner()` are the explicit
+  ways out.
 - The 𝔽_p root-taking primitives (`fp_ext`, issue #6) stay in this crate by decision:
   `dashu-int` owns `sqrt` and these are its generalizations, but its API is the one still
   moving — the kernels are written against `FpCoefficient` and the private powering shape
@@ -185,10 +189,15 @@ workspace-wide performance backlog lives in the repo-root `PERF.md`.
   factored by `dashu-ntheory`, each prime root verified by `r^q == a` (a non-prime modulus
   yields `None`, never a wrong root), and `q = 2` is left to dashu-int's `sqrt`, which has
   the closed forms. For `v_q(p − 1) = 1` the closing check **is** the membership test — the
-  power `a^s` is not spent. `QuadraticExt<C>` is `𝔽_p² = 𝔽_p[s]/(s² − c)`: the constructor
-  refuses a square `c`, `least_nonresidue` picks one by `p mod 8`, the product is Karatsuba,
-  the inverse goes through the norm, the conjugate is the Frobenius. One AMM kernel serves
-  both fields through `PowField` (group order `p − 1` / `p² − 1`).
+  power `a^s` is not spent. The prime factors of `q` are capped at 2¹⁶: the hard case's
+  table of the q-th roots of unity and every case's linear search for `k` are sized by `q`,
+  right for a radical's 2, 3, 5, 7 and wrong for a large `q`, which is refused (`None`).
+  `QuadraticExt<C>` is `𝔽_p² = 𝔽_p[s]/(s² − c)`: the constructor refuses a square `c`,
+  `least_nonresidue` picks one by `p mod 8` — the scan for `p ≡ 1 (mod 8)` runs to the
+  modulus, never a fixed count of candidates (a prime can have every small odd number a
+  square) — the product is Karatsuba, the inverse goes through the norm, the conjugate is
+  the Frobenius. One AMM kernel serves both fields through `PowField` (group order
+  `p − 1` / `p² − 1`).
 - Root finding under the **splits-completely contract** (`FpPoly::roots_split() ->
   Option<Vec<C>>`, `root_split() -> Option<C>`; the engines are `pub(crate)` in the private
   `roots_split` module and exist only behind the certified surface — there is no

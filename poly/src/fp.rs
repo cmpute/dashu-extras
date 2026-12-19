@@ -168,13 +168,33 @@ impl<C: FpCoefficient> FpRing<C> {
         }
     }
 
-    /// Wraps a [`PolyInCtx`] built over this very ring — the bridge for polynomials that
-    /// were constructed before the certificate existed. `poly`'s coefficients must belong
-    /// to the same ring *instance* as `self` (dashu-int compares ring identity, not just
-    /// the modulus); a polynomial of another ring panics at its first operation here, the
-    /// documented runtime backstop of [`PolyInCtx`].
+    /// Wraps a [`PolyInCtx`] over a ring of **this ring's modulus** — the bridge for
+    /// polynomials that were constructed before the certificate existed. The coefficients
+    /// are taken over into this ring's instance, so the result is this ring's polynomial
+    /// in every sense: no other ring handle travels through an `FpPoly`, its `ring()` is
+    /// this ring, and the certificate — a property of the modulus — carries over.
+    ///
+    /// # Panics
+    ///
+    /// If `poly`'s modulus is not this ring's. A polynomial of another modulus is not
+    /// this ring's polynomial; wrapping it anyway would have put an uncertified modulus
+    /// behind an `FpPoly`, and every infallible method after that would have been a
+    /// promise made about a modulus nobody checked.
     pub fn adopt(&self, poly: PolyInCtx<C>) -> FpPoly<C> {
-        FpPoly { inner: poly }
+        let foreign = C::modulus(poly.ctx());
+        if foreign != self.modulus() {
+            panic!(
+                "FpRing::adopt: the polynomial lives modulo {foreign}, this ring modulo {}",
+                self.modulus()
+            );
+        }
+        let coeffs: Vec<C> = poly
+            .iter()
+            .map(|c| C::from_ubig(c.residue_ubig(), &self.ctx))
+            .collect();
+        FpPoly {
+            inner: PolyInCtx::from_vec(self.ctx.clone(), coeffs),
+        }
     }
 }
 
@@ -186,6 +206,11 @@ impl<C: FpCoefficient> FpRing<C> {
 /// There is deliberately no `Deref` to `PolyInCtx`: the `Result`-shaped methods would come
 /// along with it and the two surfaces would mix on one value. [`inner`](Self::inner) and
 /// [`into_inner`](Self::into_inner) are the explicit ways back out.
+///
+/// The surface is not a mirror of all of `PolyInCtx`: it repeats the accessors, the
+/// arithmetic (so that a result is again an `FpPoly`), and every method whose ℤ/n form is
+/// `Result`-shaped; whatever else `PolyInCtx` has is reached through [`inner`](Self::inner)
+/// unchanged.
 ///
 /// The zero polynomial keeps the crate's conventions: it is not irreducible, it has
 /// neither a factorization nor roots ([`factor`](Self::factor) and its kin panic), and
@@ -314,11 +339,45 @@ impl<C: FpCoefficient> FpPoly<C> {
         }
     }
 
+    /// The square `self²`.
+    pub fn sqr(&self) -> Self {
+        Self {
+            inner: self.inner.sqr(),
+        }
+    }
+
     /// The scalar multiple `c · self` (`c` an element of the same ring).
     pub fn mul_scalar(&self, c: &C) -> Self {
         Self {
             inner: self.inner.mul_scalar(c),
         }
+    }
+
+    /// The sum `self + c` with a constant of the same ring.
+    pub fn add_scalar(&self, c: &C) -> Self {
+        Self {
+            inner: self.inner.add_scalar(c),
+        }
+    }
+
+    /// `self += other`.
+    pub fn add_assign(&mut self, other: &Self) {
+        self.inner.add_assign(&other.inner);
+    }
+
+    /// `self -= other`.
+    pub fn sub_assign(&mut self, other: &Self) {
+        self.inner.sub_assign(&other.inner);
+    }
+
+    /// `self *= other`.
+    pub fn mul_assign(&mut self, other: &Self) {
+        self.inner.mul_assign(&other.inner);
+    }
+
+    /// `self += c` (a constant), in place.
+    pub fn add_scalar_assign(&mut self, c: &C) {
+        self.inner.add_scalar_assign(c);
     }
 
     /// `self^exp` by square-and-multiply; `pow(0)` is the constant 1.
@@ -358,16 +417,28 @@ impl<C: FpCoefficient> FpPoly<C> {
     }
 
     /// The quotient `self / other` (the remainder discarded).
+    ///
+    /// # Panics
+    ///
+    /// If `other` is the zero polynomial — as for [`div_rem`](Self::div_rem).
     pub fn div(&self, other: &Self) -> Self {
         self.div_rem(other).0
     }
 
     /// The remainder `self % other`.
+    ///
+    /// # Panics
+    ///
+    /// If `other` is the zero polynomial — as for [`div_rem`](Self::div_rem).
     pub fn rem(&self, other: &Self) -> Self {
         self.div_rem(other).1
     }
 
     /// The exact quotient when `other` divides `self` evenly, else `None`.
+    ///
+    /// # Panics
+    ///
+    /// If `other` is the zero polynomial — as for [`div_rem`](Self::div_rem).
     pub fn div_exact(&self, other: &Self) -> Option<Self> {
         let (q, r) = self.div_rem(other);
         r.is_zero().then_some(q)
@@ -676,8 +747,10 @@ mod tests {
         }
         let m11 = UBig::from(2u8).pow(11) - UBig::ONE;
         assert!(FpBarrettRing::new(&ConstDivisor::new(m11)).is_none());
-        let even = m127.clone() + UBig::from(2u8);
-        assert!(FpBarrettRing::new(&ConstDivisor::new(even.clone())).is_none());
+        // 2¹²⁷ + 1 is divisible by 3: a composite that is odd, so the Montgomery backend
+        // below takes it as a modulus too (it refuses even ones before any of this).
+        let odd_composite = m127.clone() + UBig::from(2u8);
+        assert!(FpBarrettRing::new(&ConstDivisor::new(odd_composite.clone())).is_none());
 
         // The Montgomery backend certifies through the same code (odd moduli only).
         for m in [3u64, 5, 2305843009213693951] {
@@ -687,11 +760,14 @@ mod tests {
             assert!(FpMontyRing::new(&MontgomeryRepr::new(UBig::from(m))).is_none());
         }
         assert!(FpMontyRing::new(&MontgomeryRepr::new(m521)).is_some());
-        assert!(FpMontyRing::new(&MontgomeryRepr::new(even)).is_none());
+        assert!(FpMontyRing::new(&MontgomeryRepr::new(odd_composite)).is_none());
     }
 
     #[test]
     fn construction_and_ring_identity() {
+        // `foreign` and `other` are declared before `ring`: adopt's argument makes the
+        // element type's lifetime cover all three rings, and the types only check that.
+        let foreign = ConstDivisor::new(UBig::from(15u8));
         let other = ConstDivisor::new(UBig::from(7u8));
         let ring = ConstDivisor::new(UBig::from(7u8));
         let fp = FpBarrettRing::new(&ring).unwrap();
@@ -722,15 +798,24 @@ mod tests {
         assert_eq!(f.coeffs().len(), 3);
         assert_eq!(f.iter().count(), 3);
 
-        // adopt: a PolyInCtx of the same ring joins; a polynomial of another ring instance
-        // (the same modulus) panics at its first operation — PolyInCtx's documented
-        // runtime backstop, inherited unchanged. `other` is declared before `ring` so that
-        // its elements can stand in for this ring's (the types only check the lifetime).
+        // adopt: a polynomial of this ring joins as it is; one of another ring *instance*
+        // of the same modulus is taken over into this instance — it mixes freely with this
+        // ring's polynomials afterwards, and its `ring()` is this ring; one of another
+        // modulus is refused: wrapping it would have put an uncertified modulus behind an
+        // `FpPoly`.
         let g = PolyInCtx::from_vec(&ring, vec![ring.reduce(1), ring.reduce(1)]);
         assert_eq!(fp.adopt(g).ring().ctx(), &&ring);
-        let stranger = PolyInCtx::from_vec(&other, vec![other.reduce(1), other.reduce(1)]);
-        let mixed = fp.adopt(stranger);
-        assert!(std::panic::catch_unwind(|| mixed.add(&f)).is_err());
+        let stranger = PolyInCtx::from_vec(&other, vec![other.reduce(5), other.reduce(1)]);
+        let adopted = fp.adopt(stranger);
+        assert!(std::ptr::eq(*adopted.inner().ctx(), &ring));
+        assert_eq!(adopted, fp.poly(vec![ring.reduce(5), ring.reduce(1)]));
+        assert_eq!(
+            adopted.add(&f),
+            f.add(&fp.poly(vec![ring.reduce(5), ring.reduce(1)]))
+        );
+        assert_eq!(adopted.ring().modulus(), UBig::from(7u8));
+        let stranger = PolyInCtx::from_vec(&foreign, vec![foreign.reduce(1), foreign.reduce(1)]);
+        assert!(std::panic::catch_unwind(|| fp.adopt(stranger)).is_err());
 
         // The ways back out.
         assert_eq!(*f.inner().ctx(), *fp.ctx());
@@ -772,6 +857,19 @@ mod tests {
                     let (eg, eu, ev) = ia.xgcd_mod(ib).unwrap();
                     assert_eq!((g.inner(), u.inner(), v.inner()), (&eg, &eu, &ev));
                     assert_eq!(a.monic().inner(), &ia.monic().unwrap());
+                    assert_eq!(a.sqr().inner(), &ia.sqr());
+                    let (mut sum, mut diff, mut prod) = (a.clone(), a.clone(), a.clone());
+                    sum.add_assign(&b);
+                    diff.sub_assign(&b);
+                    prod.mul_assign(&b);
+                    assert_eq!(sum.inner(), &ia.add(ib));
+                    assert_eq!(diff.inner(), &ia.sub(ib));
+                    assert_eq!(prod.inner(), &ia.mul(ib));
+                    let scalar = ring.reduce(3);
+                    assert_eq!(a.add_scalar(&scalar).inner(), &ia.add_scalar(&scalar));
+                    let mut shifted = a.clone();
+                    shifted.add_scalar_assign(&scalar);
+                    assert_eq!(shifted.inner(), &ia.add_scalar(&scalar));
                     assert_eq!(
                         a.inverse(&b).map(FpPoly::into_inner),
                         ia.inverse(ib).unwrap()
@@ -839,12 +937,22 @@ mod tests {
             let c = ring.reduce((rng.next() % 1_000_000_006 + 1) as u32);
             assert_eq!(f.mul_scalar(&c).div_scalar(&c), f);
 
-            // The arithmetic is PolyInCtx's.
+            // The arithmetic is PolyInCtx's — by value and in place.
             assert_eq!(f.add(&g).sub(&g), f);
             assert_eq!(f.sub(&f), fp.zero());
             assert_eq!(f.neg().neg(), f);
             assert_eq!(f.pow(0), fp.one());
             assert_eq!(f.pow(3), f.mul(&f).mul(&f));
+            assert_eq!(f.sqr(), f.mul(&f));
+            assert_eq!(f.add_scalar(&c), f.add(&fp.constant(c.clone())));
+            let (mut sum, mut diff, mut prod) = (f.clone(), f.clone(), f.clone());
+            sum.add_assign(&g);
+            diff.sub_assign(&g);
+            prod.mul_assign(&g);
+            assert_eq!((sum, diff, prod), (f.add(&g), f.sub(&g), f.mul(&g)));
+            let mut shifted = f.clone();
+            shifted.add_scalar_assign(&c);
+            assert_eq!(shifted, f.add(&fp.constant(c.clone())));
             assert_eq!(f.derivative().inner(), &f.inner().derivative());
             let x = ring.reduce(5);
             assert_eq!(f.eval(&x), f.inner().eval(&x));
@@ -922,7 +1030,10 @@ mod tests {
 
     #[test]
     fn montgomery_backend_and_characteristic_two() {
-        // The Montgomery backend rides the same surface.
+        // The Montgomery backend rides the same surface — adopt included: a polynomial of
+        // another instance of the same modulus is taken over into the certified one
+        // (`other` is declared first for the lifetime, as in the test above).
+        let other = MontgomeryRepr::new(UBig::from(7u8));
         let monty = MontgomeryRepr::new(UBig::from(7u8));
         let fp = FpMontyRing::new(&monty).unwrap();
         let f = fp.poly(vec![monty.reduce(5), monty.reduce(0), monty.reduce(1)]);
@@ -931,6 +1042,12 @@ mod tests {
             [UBig::from(3u8), UBig::from(4u8)]
         );
         assert_eq!(f.factor().len(), 2);
+        let g = fp.adopt(PolyInCtx::from_vec(
+            &other,
+            vec![other.reduce(6), other.reduce(1)],
+        ));
+        assert_eq!(g, fp.poly(vec![monty.reduce(6), monty.reduce(1)]));
+        assert_eq!(g.mul(&f).inner(), &f.inner().mul(&g.inner()));
 
         // 𝔽₂ is a certified field too: x³ + x + 1 is irreducible, x³ + 1 = (x + 1)(x² + x + 1).
         let ring = ConstDivisor::new(UBig::from(2u8));

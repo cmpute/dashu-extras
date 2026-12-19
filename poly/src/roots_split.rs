@@ -72,7 +72,11 @@
 //! it needs no inversion, so it holds over every commutative ring. With the evaluation that
 //! precedes it, that is what makes the engines safe on a [`PolyInCtx`] over a modulus that
 //! is not prime (the public surface never is — an `FpPoly` is certified): a root that comes
-//! back is a true root, and `None` or a [`NonInvertible`] are the only other outcomes.
+//! back is a true root, and `None` or a [`NonInvertible`] are the only other outcomes. That
+//! is the engines' own code, in release and debug builds alike. The exact engine they fall
+//! back on is the factorization pipeline, whose debug assertions assume a prime modulus:
+//! over a modulus that is not one, a debug build may stop there — the crate's convention
+//! for a violated assumption.
 
 use dashu_base::BitTest;
 use dashu_int::UBig;
