@@ -106,7 +106,10 @@ workspace-wide performance backlog lives in the repo-root `PERF.md`.
   (`primorial_segments`, four primes per `u128` leaf) — because a product's residue is the
   product of the residues; an additive "(Σ pieces) mod leaf" contract would be wrong (the
   pieces of a bit-split carry positional weights). The crate spawns no threads: the pieces
-  are the consumer's parallel hook, every level of every descent an independent batch.
+  are the consumer's parallel hook, its granularity **per piece** — a worker to a piece,
+  each level's batch as it comes; the *level-batched* descent (all the pieces' divisions of
+  one level as one batch, what balances a pool evenly) is the open upstream shape
+  (PERF.md #3), single-threaded prefers plain `remainder_tree`.
   `primality::sieve` is test-only now — the monolithic oracle the new sieve's tests (and
   the primality tests) are checked against; the crate's own prime lists
   (`factor_pm1`'s and the SIQS factor base's) run on `primes_up_to` / `prime_segments`.

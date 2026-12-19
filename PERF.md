@@ -95,8 +95,12 @@ upstream, this crate's engines move there):
    tree is its substrate, so the door stays open), and threads inside the crate — the
    engines are single-threaded and deterministic by decision, so the per-piece parallel
    shape (`remainder_tree_pieces`, whose pieces are the factors of a primorial) is the
-   consumer's hook, not a `_with(threads)` surface here. GPU-style batching stays out of
-   scope (a CPU `std` crate).
+   consumer's hook, its granularity **per piece** — a worker to a piece. What no surface
+   expresses yet is the **level-batched piece descent** — all the pieces' divisions of one
+   level as one batch, which is what balances evenly across a thread pool (the ECPP
+   descent measured its pieces win on that shape, 71 → 18.8 ms at 24 threads) — a stepped
+   API or a `_with(threads)` twin would express it; until then a consumer keeps its local
+   level-batched variant. GPU-style batching stays out of scope (a CPU `std` crate).
 4. **Barrett/Montgomery crossover below 256 bits** — the kernels run on `MontgomeryRepr`
    at every size, untuned at the small end where `dashu-int`'s own guidance still favors
    Barrett (Montgomery pulls ahead from roughly 256 bits). Nothing depends on the choice;

@@ -137,9 +137,15 @@ pub fn remainder_tree(x: &UBig, tree: &[Vec<UBig>]) -> Vec<UBig> {
 /// by segment — [`primorial_segments`](crate::primorial_segments) is the producer — is the
 /// product of its pieces, and a product's residue is the product of the residues. The
 /// pieces' descents share no division: every level of every descent is an independent batch
-/// of divisions, so the pieces are what a consumer splits across threads. Single-threaded
-/// this shapes the work without shrinking it: the win is that no one division is as large as
-/// the root reduction, not fewer cycles.
+/// of divisions.
+///
+/// **Single-threaded, prefer [`remainder_tree`]**: each piece repeats the whole descent's
+/// divisions at smaller sizes and the total exceeds the one root reduction — measured,
+/// 1.28 s against 0.98 s for the primorial below 2²⁵ against 300 orders of 4000 bits. The
+/// pieces pay off under parallelism, and the granularity is **per piece** — a worker to a
+/// piece, each level's batch as it comes. Batching all the pieces' divisions *within* a
+/// level — the shape that spreads the work evenly across a thread pool — needs a
+/// level-batched or stepped API, which this surface does not express yet.
 ///
 /// # Panics
 ///
