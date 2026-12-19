@@ -80,6 +80,9 @@ pub const POLY_INLINE_CAP: usize = 4;
 /// passed `is_probable_prime`, with polynomials whose division, gcd and factorization are
 /// infallible.
 pub mod fp;
+/// The prime-field primitives behind radical root-taking: the q-th root of a q-th power
+/// (Adleman–Manders–Miller) and the quadratic extension `𝔽_p² = 𝔽_p[s]/(s² − c)`.
+pub mod fp_ext;
 /// Polynomials over context-carrying coefficients (ℤ/n): `PolyInCtx`/`ModPoly`.
 pub mod in_ctx;
 /// The `poly![a, b, c]` construction macro (ascending coefficient list).

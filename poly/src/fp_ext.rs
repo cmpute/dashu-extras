@@ -1,0 +1,987 @@
+//! The two prime-field primitives behind radical root-taking: the q-th root of a q-th power
+//! (Adleman–Manders–Miller) and the quadratic extension `𝔽_p² = 𝔽_p[s]/(s² − c)`.
+//!
+//! Both are written once against a private *powering* shape and instantiated twice — over
+//! `𝔽_p` itself (either dashu-int backend) and over the extension — so the cube root
+//! Cardano's formula needs in `𝔽_p²` is the same code as the one in `𝔽_p`.
+//!
+//! # The q-th root
+//!
+//! [`nth_root`](crate::fp_ext::nth_root) reads the modulus in two cases. When
+//! `q ∤ p − 1` the q-th power map is a bijection and the root is one power. When
+//! `q | p − 1` a q-th power is recognizable (`a^((p−1)/q) == 1`) and has `q` roots; two
+//! more powers reduce the problem to a q-th root *inside the Sylow-q subgroup*, which is a
+//! discrete logarithm taken digit by digit in base `q` — Tonelli–Shanks is exactly the
+//! case `q = 2`. A deterministic, bounded search supplies the subgroup's generator.
+//!
+//! # The quadratic extension
+//!
+//! [`QuadraticExt`](crate::fp_ext::QuadraticExt) is the ring handle — the base ring plus a
+//! quadratic non-residue `c` — and [`QuadraticExtElem`](crate::fp_ext::QuadraticExtElem)
+//! its elements `re + im·s` with `s² = c`. Product, square, power, inverse (through the
+//! norm), conjugate (which is the Frobenius `a ↦ a^p`) and the q-th root. When the cubic
+//! needs a cube root that `𝔽_p` cannot hold, this is where it is taken.
+//!
+//! # Where they live, and why here
+//!
+//! `sqrt` set the precedent in dashu-int, and these are its generalizations; they stay in
+//! this crate because its API is the one still moving. The kernels are backend-blind —
+//! written against [`FpCoefficient`] and the powering shape, never a
+//! concrete ring — so a later move to dashu-int would carry them unchanged.
+//!
+//! # The modulus is assumed prime
+//!
+//! This is the caller's contract, discharged once by the certified surface
+//! ([`FpRing`](crate::fp::FpRing)). Nothing here can return a *wrong* root when it is
+//! violated: every result is verified by powering back, and a failed search or a failed
+//! check is `None`.
+
+use core::fmt;
+
+use dashu_base::BitTest;
+use dashu_int::UBig;
+use dashu_int::modular::Reduced;
+use dashu_int::monty::Montgomery;
+
+use crate::factor_fp::FpCoefficient;
+use crate::ring::TryField;
+
+/// How many candidates the q-th-power non-residue search tries before giving up. In a
+/// field each candidate fails with probability `1/q`, so the bound is astronomically
+/// slack for an honest modulus; it only keeps a modulus that is not prime from looping.
+const NON_RESIDUE_TRIES: u64 = 64;
+
+/// A field's multiplicative group as the Adleman–Manders–Miller kernel sees it: a one, a
+/// product, a power, the group's order, and a deterministic stream of candidates for the
+/// q-th-power non-residue search. Implemented for every [`FpCoefficient`] and for
+/// [`QuadraticExtElem`], so one kernel serves `𝔽_p` and `𝔽_p²`.
+///
+/// Nothing here inverts — the kernel below never needs an inverse, which is what keeps it
+/// total over a ring that turns out not to be a field: it answers `None`, never panics.
+trait PowField: Sized + Clone + PartialEq {
+    /// The handle of the field the elements live in.
+    type Ctx;
+
+    fn one_in(ctx: &Self::Ctx) -> Self;
+    fn mul_in(x: &Self, y: &Self, ctx: &Self::Ctx) -> Self;
+    fn pow_in(x: &Self, exp: &UBig, ctx: &Self::Ctx) -> Self;
+    /// The order of the multiplicative group — `p − 1` over `𝔽_p`, `p² − 1` over its
+    /// quadratic extension.
+    fn group_order_in(ctx: &Self::Ctx) -> UBig;
+    /// The `j`-th candidate of the q-th-power non-residue search (`j ≥ 2`).
+    fn candidate_in(j: u64, ctx: &Self::Ctx) -> Self;
+}
+
+impl<C: FpCoefficient> PowField for C {
+    type Ctx = C::Ctx;
+
+    fn one_in(ctx: &Self::Ctx) -> Self {
+        C::one_in(ctx)
+    }
+
+    fn mul_in(x: &Self, y: &Self, _ctx: &Self::Ctx) -> Self {
+        x.clone() * y
+    }
+
+    fn pow_in(x: &Self, exp: &UBig, ctx: &Self::Ctx) -> Self {
+        C::pow_in(x, exp, ctx)
+    }
+
+    fn group_order_in(ctx: &Self::Ctx) -> UBig {
+        C::modulus(ctx) - UBig::ONE
+    }
+
+    fn candidate_in(j: u64, ctx: &Self::Ctx) -> Self {
+        C::from_word(j, ctx)
+    }
+}
+
+/// The q-th root of `a` in the ring `ctx` designates (assumed to be `𝔽_p`) — the
+/// Adleman–Manders–Miller root extraction, for any `q ≥ 1`: `Some(r)` with `r^q == a`, or
+/// `None` when `a` is not a q-th power. The ring handle is taken by value: it is a
+/// reference for both backends.
+///
+/// How the modulus is read:
+///
+/// - `q ∤ p − 1`: the q-th power map is a bijection, the root is unique and costs one
+///   power.
+/// - `q | p − 1`, `q` prime: write `p − 1 = q^t·s` with `q ∤ s`. One power gives a
+///   root of `a·a^(s·k)`, whose second factor is `1` exactly when `a` is a q-th power;
+///   for `t = 1` that is the whole answer, and the closing check `r^q == a` is the
+///   membership test. For `t ≥ 2` the power `a^s` is spent on that test up front (the
+///   rest needs it anyway), and the rest is a q-th root inside the Sylow-q subgroup — a
+///   discrete logarithm digit by digit in base `q`, against the `q`-th roots of unity, in
+///   multiplications only. A deterministic search supplies the subgroup's generator.
+/// - composite `q`: the prime factors of `q` are taken one at a time (`dashu-ntheory`'s
+///   `factor` — the statements about ℤ are that crate's), each root verified by powering
+///   back. The composition is a q-th root whichever way the intermediate roots of unity
+///   are chosen.
+///
+/// `q = 2` is the square root — the general-p analogue of Tonelli–Shanks — but
+/// [`sqrt_in`](FpCoefficient::sqrt_in) is dashu-int's own, with its closed forms: use
+/// that for `q = 2`. The result is verified (`r^q == a`) before it is returned, so over a
+/// modulus that is not prime the answer is a true root or `None`, never a wrong root.
+///
+/// # Panics
+///
+/// If `q` is zero — the 0-th root is not defined.
+///
+/// # Examples
+///
+/// ```
+/// use dashu_int::{UBig, fast_div::ConstDivisor};
+/// use dashu_poly::fp_ext::nth_root;
+///
+/// let ring = ConstDivisor::new(UBig::from(7u8));
+/// // The cubes modulo 7 are 1 and 6 (3 | 7 − 1): 6 has three cube roots, 2 has none.
+/// let r = nth_root(&ring.reduce(6), 3, &ring).unwrap();
+/// assert_eq!(r.pow(&UBig::from(3u8)).residue(), UBig::from(6u8));
+/// assert!(nth_root(&ring.reduce(2), 3, &ring).is_none());
+/// // 5 ∤ 7 − 1: every element has a unique fifth root.
+/// let r = nth_root(&ring.reduce(2), 5, &ring).unwrap();
+/// assert_eq!(r.pow(&UBig::from(5u8)).residue(), UBig::from(2u8));
+/// ```
+pub fn nth_root<C: FpCoefficient>(a: &C, q: usize, ctx: C::Ctx) -> Option<C> {
+    assert!(q > 0, "the 0-th root of an element is not defined");
+    if q == 1 || a.is_zero() {
+        return Some(a.clone());
+    }
+    nth_root_in::<C>(a, q, &ctx)
+}
+
+/// The kernel of [`nth_root`], over any [`PowField`]: `q ≥ 2`, `a` nonzero.
+fn nth_root_in<F: PowField>(a: &F, q: usize, ctx: &F::Ctx) -> Option<F> {
+    debug_assert!(q >= 2);
+    let order = F::group_order_in(ctx);
+    let mut x = a.clone();
+    for (prime, exponent) in dashu_ntheory::factor(&UBig::from(q)) {
+        let prime = u64::try_from(prime).expect("a prime factor of a usize fits in a u64");
+        for _ in 0..exponent {
+            x = prime_root(&x, prime, &order, ctx)?;
+        }
+    }
+    (F::pow_in(&x, &UBig::from(q), ctx) == *a).then_some(x)
+}
+
+/// The q-th root of `a` for a prime `q`, in a field whose multiplicative group has order
+/// `order` — the Adleman–Manders–Miller kernel. `a` is nonzero (zero is its own root).
+fn prime_root<F: PowField>(a: &F, q: u64, order: &UBig, ctx: &F::Ctx) -> Option<F> {
+    debug_assert!(q >= 2);
+    let one = F::one_in(ctx);
+    let q_big = UBig::from(q);
+    let pow_q = |x: &F| F::pow_in(x, &q_big, ctx);
+
+    // order = q^t · s with q ∤ s.
+    let mut s = order.clone();
+    let mut t = 0usize;
+    while (&s % &q_big).is_zero() {
+        s /= &q_big;
+        t += 1;
+    }
+
+    // The least k in 1..q with s·k ≡ −1 (mod q): q divides s·k + 1, and (s·k + 1)/q is
+    // the inverse of q whenever q ∤ order.
+    let s_mod = u64::try_from(&s % &q_big).ok()?;
+    let k = (1..q).find(|&k| (s_mod as u128 * u128::from(k) + 1) % u128::from(q) == 0)?;
+
+    if t == 0 {
+        // q ∤ order (and s == order): the q-th power map is a bijection.
+        let e = (&s * UBig::from(k) + UBig::ONE) / &q_big;
+        let x = F::pow_in(a, &e, ctx);
+        return (pow_q(&x) == *a).then_some(x);
+    }
+
+    // x0^q = a^(s·k+1) = a·T, where T = a^(s·k) is a q-th power inside the Sylow-q
+    // subgroup.
+    let alpha = (&s * UBig::from(k) + UBig::ONE) / &q_big;
+    let x0 = F::pow_in(a, &alpha, ctx);
+    if t == 1 {
+        // The Sylow-q subgroup has order q, so T = (a^s)^k is 1 exactly when a is a q-th
+        // power — and then x0 is the root. The test a^s == 1 would cost a power as long
+        // as the one just taken; the caller's r^q == a is the same test, so it is not spent.
+        return (pow_q(&x0) == *a).then_some(x0);
+    }
+
+    // A q-th power lies in the subgroup of index q: (a^s)^(q^(t−1)) == 1.
+    let a1 = F::pow_in(a, &s, ctx);
+    let mut probe = a1.clone();
+    for _ in 1..t {
+        probe = pow_q(&probe);
+    }
+    if probe != one {
+        return None; // not a q-th power
+    }
+    let target = F::pow_in(&a1, &UBig::from(k), ctx);
+
+    // A generator of the Sylow-q subgroup: b = candidate^s must have order exactly q^t,
+    // i.e. b^(q^(t−1)) ≠ 1 — the same test that makes the candidate a q-th-power
+    // non-residue. Then ω = b^(q^(t−1)) is a primitive q-th root of unity.
+    let mut generator = None;
+    for j in 2..NON_RESIDUE_TRIES + 2 {
+        let b = F::pow_in(&F::candidate_in(j, ctx), &s, ctx);
+        let mut omega = b.clone();
+        for _ in 1..t {
+            omega = pow_q(&omega);
+        }
+        if omega != one {
+            generator = Some((b, omega));
+            break;
+        }
+    }
+    let (b, omega) = generator?;
+    let mut roots_of_unity = vec![one.clone()];
+    for _ in 1..q {
+        let last = roots_of_unity[roots_of_unity.len() - 1].clone();
+        roots_of_unity.push(F::mul_in(&last, &omega, ctx));
+    }
+
+    // The residual starts as the target and is driven to the identity, level by level:
+    // at level i its (n − 1 − i)-th q-th power is ω^digit, and multiplying by
+    // (B^(q^i))^(q − digit) zeroes that digit (a carry into the higher digits is
+    // harmless — they are still to be treated). Everything is multiplication.
+    let n = t - 1;
+    let mut residual = target;
+    let mut level = pow_q(&b); // Uᵢ = B^(q^i) = b^(q^(i+1))
+    let mut base = b.clone(); // Vᵢ = b^(q^i), the q-th root of Uᵢ
+    let mut y = one.clone();
+    for i in 0..n {
+        let mut w = residual.clone();
+        for _ in 0..n - 1 - i {
+            w = pow_q(&w);
+        }
+        let digit = u64::try_from(roots_of_unity.iter().position(|root| *root == w)?).ok()?;
+        let e = (q - digit) % q;
+        if e != 0 {
+            residual = F::mul_in(&residual, &F::pow_in(&level, &UBig::from(e), ctx), ctx);
+            y = F::mul_in(&y, &F::pow_in(&base, &UBig::from(e), ctx), ctx);
+        }
+        level = pow_q(&level);
+        base = pow_q(&base);
+    }
+    debug_assert!(
+        residual == one,
+        "the elimination must drive the residual to 1"
+    );
+
+    // The residual is 1, so ∏ Uᵢ^eᵢ = T⁻¹; and y = ∏ Vᵢ^eᵢ satisfies y^q = ∏ Uᵢ^eᵢ = T⁻¹ —
+    // the q-th root of T⁻¹ that x₀ was missing.
+    let x = F::mul_in(&x0, &y, ctx);
+    (pow_q(&x) == *a).then_some(x)
+}
+
+/// How the `s²` term of a product reduces: a negation, a small word (cheaper as
+/// double-and-add than as a product at large moduli), or the general element.
+#[derive(Clone)]
+enum Scale<C> {
+    MinusOne,
+    Word(u64),
+    Elem(C),
+}
+
+/// The quadratic extension `𝔽_p² = 𝔽_p[s]/(s² − c)` of a prime field: the ring handle
+/// carrying the base ring and a quadratic non-residue `c`, next to the arithmetic that
+/// needs them. Elements are [`QuadraticExtElem`]; `s` itself is `elem(0, 1)`. Generic
+/// over the backend, like every 𝔽_p type here — [`Fp2Barrett`] and [`Fp2Monty`] name the
+/// two instantiations.
+///
+/// A non-residue `c` is what makes `x² − c` irreducible and the quotient a field; the
+/// constructor refuses anything else. [`least_nonresidue`](Self::least_nonresidue) picks
+/// one by the modulus's residue class (`−1` for `p ≡ 3 (mod 4)`, `2` for
+/// `p ≡ 5 (mod 8)`, the least odd non-residue for `p ≡ 1 (mod 8)`). The modulus is
+/// assumed prime.
+///
+/// # Examples
+///
+/// ```
+/// use dashu_int::{UBig, fast_div::ConstDivisor};
+/// use dashu_poly::fp_ext::Fp2Barrett;
+///
+/// let ring = ConstDivisor::new(UBig::from(7u8));
+/// let ext = Fp2Barrett::least_nonresidue(&ring).unwrap();
+/// // 7 ≡ 3 (mod 4), so c = −1 = 6 and s² = 6.
+/// assert_eq!(ext.nonresidue().residue(), UBig::from(6u8));
+/// let (a, b) = (ext.elem(ring.reduce(1), ring.reduce(1)), ext.elem(ring.reduce(2), ring.reduce(3)));
+/// // (1 + s)(2 + 3s) = 2 + 3s + 2s + 3s² = 2 + 18 + 5s = 6 + 5s.
+/// let ab = ext.mul(&a, &b);
+/// assert_eq!((ab.re().residue(), ab.im().residue()), (UBig::from(6u8), UBig::from(5u8)));
+/// // Every nonzero element inverts: a·a⁻¹ = 1.
+/// assert_eq!(ext.mul(&a, &ext.inv(&a).unwrap()), ext.one());
+/// ```
+#[derive(Clone)]
+pub struct QuadraticExt<C: FpCoefficient> {
+    ctx: C::Ctx,
+    nonresidue: C,
+    scale: Scale<C>,
+}
+
+/// The quadratic extension of 𝔽_p on the Barrett backend ([`Reduced`] over a
+/// `ConstDivisor`) — the spelled-out type `least_nonresidue` needs, since the backend is
+/// not inferable from the ring handle alone.
+pub type Fp2Barrett<'a> = QuadraticExt<Reduced<'a>>;
+/// The quadratic extension of 𝔽_p on the Montgomery backend ([`Montgomery`] over a
+/// `MontgomeryRepr`).
+pub type Fp2Monty<'a> = QuadraticExt<Montgomery<'a>>;
+
+/// An element `re + im·s` of a [`QuadraticExt`]: `𝔽_p²` in the basis `1, s` with `s² = c`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct QuadraticExtElem<C> {
+    re: C,
+    im: C,
+}
+
+impl<C: FpCoefficient> QuadraticExtElem<C> {
+    /// The coefficient of `1`.
+    pub fn re(&self) -> &C {
+        &self.re
+    }
+
+    /// The coefficient of `s`.
+    pub fn im(&self) -> &C {
+        &self.im
+    }
+
+    /// The element as a member of the base field, when its `s`-part vanishes.
+    pub fn to_base(&self) -> Option<C> {
+        self.im.is_zero().then(|| self.re.clone())
+    }
+
+    /// The conjugate `re − im·s` — which is also the Frobenius image `self^p`.
+    pub fn conj(&self) -> Self {
+        Self {
+            re: self.re.clone(),
+            im: -self.im.clone(),
+        }
+    }
+
+    /// The sum `self + other` (coordinatewise; the extension is a ring).
+    pub fn add(&self, other: &Self) -> Self {
+        let mut re = self.re.clone();
+        re += &other.re;
+        let mut im = self.im.clone();
+        im += &other.im;
+        Self { re, im }
+    }
+
+    /// The difference `self − other`.
+    pub fn sub(&self, other: &Self) -> Self {
+        let mut re = self.re.clone();
+        re -= &other.re;
+        let mut im = self.im.clone();
+        im -= &other.im;
+        Self { re, im }
+    }
+
+    /// The additive inverse `−self`.
+    pub fn neg(&self) -> Self {
+        Self {
+            re: -self.re.clone(),
+            im: -self.im.clone(),
+        }
+    }
+
+    /// Whether this is the zero element.
+    pub fn is_zero(&self) -> bool {
+        self.re.is_zero() && self.im.is_zero()
+    }
+}
+
+impl<C: fmt::Debug> fmt::Debug for QuadraticExtElem<C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "({:?}) + ({:?})·s", self.re, self.im)
+    }
+}
+
+impl<C: FpCoefficient> QuadraticExt<C> {
+    /// The extension by `s² = nonresidue`, or `None` when `nonresidue` is a square in the
+    /// base ring (zero included) — the quotient would not be a field. A non-residue costs
+    /// one Jacobi symbol to recognize; a square costs dashu-int's full square root to
+    /// *reject*, which is why [`least_nonresidue`](Self::least_nonresidue) avoids naming
+    /// one blindly.
+    pub fn new(ctx: C::Ctx, nonresidue: C) -> Option<Self> {
+        C::sqrt_in(&nonresidue, &ctx).is_none().then(|| {
+            let residue = nonresidue.residue_ubig();
+            let scale = if residue == C::modulus(&ctx) - UBig::ONE {
+                Scale::MinusOne
+            } else {
+                match u64::try_from(&residue) {
+                    Ok(word) if word < 16 => Scale::Word(word),
+                    _ => Scale::Elem(nonresidue.clone()),
+                }
+            };
+            Self {
+                ctx,
+                nonresidue,
+                scale,
+            }
+        })
+    }
+
+    /// The extension by a quadratic non-residue chosen by the modulus's residue class —
+    /// `−1` when `p ≡ 3 (mod 4)`, `2` when `p ≡ 5 (mod 8)`, the least odd non-residue
+    /// (3, 5, 7, …) when `p ≡ 1 (mod 8)`. `None` for an even modulus (`𝔽₂` has no non-residue: every
+    /// element is a square) or when the scan finds none.
+    pub fn least_nonresidue(ctx: C::Ctx) -> Option<Self> {
+        let p = C::modulus(&ctx);
+        if !p.bit(0) {
+            return None;
+        }
+        // p mod 8 from the low bits: 3 and 7 (p ≡ 3 mod 4) → −1 is a non-residue;
+        // 5 → 2 is; 1 → scan.
+        let class = u8::from(p.bit(0)) | (u8::from(p.bit(1)) << 1) | (u8::from(p.bit(2)) << 2);
+        let one = C::one_in(&ctx);
+        let nonresidue = match class {
+            3 | 7 => C::zero_in(&ctx) - one,
+            5 => C::from_word(2, &ctx),
+            _ => {
+                let mut found = None;
+                for j in (3..2 * NON_RESIDUE_TRIES + 3).step_by(2) {
+                    let c = C::from_word(j, &ctx);
+                    if C::sqrt_in(&c, &ctx).is_none() {
+                        found = Some(c);
+                        break;
+                    }
+                }
+                found?
+            }
+        };
+        Self::new(ctx, nonresidue)
+    }
+
+    /// The characteristic of the base field.
+    pub fn modulus(&self) -> UBig {
+        C::modulus(&self.ctx)
+    }
+
+    /// The base ring handle.
+    pub fn ctx(&self) -> &C::Ctx {
+        &self.ctx
+    }
+
+    /// The non-residue `c` with `s² = c`.
+    pub fn nonresidue(&self) -> &C {
+        &self.nonresidue
+    }
+
+    /// The element `re + im·s`.
+    pub fn elem(&self, re: C, im: C) -> QuadraticExtElem<C> {
+        QuadraticExtElem { re, im }
+    }
+
+    /// The base-field element `x`, embedded.
+    pub fn from_base(&self, x: C) -> QuadraticExtElem<C> {
+        self.elem(x, C::zero_in(&self.ctx))
+    }
+
+    /// The zero element.
+    pub fn zero(&self) -> QuadraticExtElem<C> {
+        self.elem(C::zero_in(&self.ctx), C::zero_in(&self.ctx))
+    }
+
+    /// The multiplicative identity.
+    pub fn one(&self) -> QuadraticExtElem<C> {
+        self.elem(C::one_in(&self.ctx), C::zero_in(&self.ctx))
+    }
+
+    /// The product: `(a₀ + a₁s)(b₀ + b₁s) = (a₀b₀ + c·a₁b₁) + (a₀b₁ + a₁b₀)s`, in three
+    /// base-field products (Karatsuba) and the reduction of the `s²` term.
+    pub fn mul(&self, a: &QuadraticExtElem<C>, b: &QuadraticExtElem<C>) -> QuadraticExtElem<C> {
+        let p0 = a.re.clone() * &b.re;
+        let p1 = a.im.clone() * &b.im;
+        let mut s = a.re.clone();
+        s += &a.im;
+        let mut t = b.re.clone();
+        t += &b.im;
+        let p2 = s * &t;
+        let mut re = p0.clone();
+        re += &self.scale(&p1);
+        let mut im = p2;
+        im -= &p0;
+        im -= &p1;
+        QuadraticExtElem { re, im }
+    }
+
+    /// The square `a²`.
+    pub fn sqr(&self, a: &QuadraticExtElem<C>) -> QuadraticExtElem<C> {
+        self.mul(a, a)
+    }
+
+    /// The power `a^exp` by binary powering (`pow(0)` is the identity).
+    pub fn pow(&self, a: &QuadraticExtElem<C>, exp: &UBig) -> QuadraticExtElem<C> {
+        let mut result = self.one();
+        for i in (0..exp.bit_len()).rev() {
+            result = self.sqr(&result);
+            if exp.bit(i) {
+                result = self.mul(&result, a);
+            }
+        }
+        result
+    }
+
+    /// The norm `N(a) = a·conj(a) = re² − c·im²`, an element of the base field (which is
+    /// also `a^(p+1)`).
+    pub fn norm(&self, a: &QuadraticExtElem<C>) -> C {
+        let mut n = a.re.clone() * &a.re;
+        n -= &self.scale(&(a.im.clone() * &a.im));
+        n
+    }
+
+    /// The inverse `conj(a)/N(a)`, or `None` for the zero element (its norm does not
+    /// invert).
+    pub fn inv(&self, a: &QuadraticExtElem<C>) -> Option<QuadraticExtElem<C>> {
+        let norm_inv = TryField::inv_in(&self.norm(a), &self.ctx)?;
+        let conj = a.conj();
+        Some(QuadraticExtElem {
+            re: conj.re * &norm_inv,
+            im: conj.im * &norm_inv,
+        })
+    }
+
+    /// The square root of a base-field **non-residue** `d`, which lives here and not in
+    /// the base field: `√(d/c)·s`, since `(√(d/c)·s)² = (d/c)·c = d`. `None` when `d` is
+    /// not a non-residue of the base field — a square has its roots down there, zero is
+    /// its own, and the test says so; the caller reads that as the answer "no".
+    pub fn sqrt_nonresidue(&self, d: &C) -> Option<QuadraticExtElem<C>> {
+        if d.is_zero() {
+            return None;
+        }
+        let inv_c = TryField::inv_in(&self.nonresidue, &self.ctx)?;
+        let z = C::sqrt_in(&(d.clone() * &inv_c), &self.ctx)?;
+        Some(self.elem(C::zero_in(&self.ctx), z))
+    }
+
+    /// The q-th root of `a` in `𝔽_p²` — [`nth_root`] over the extension, where the group
+    /// has order `p² − 1`: `Some(r)` with `r^q == a`, or `None` when `a` is not a q-th
+    /// power. `q = 0` panics, as in the base field.
+    pub fn nth_root(&self, a: &QuadraticExtElem<C>, q: usize) -> Option<QuadraticExtElem<C>> {
+        assert!(q > 0, "the 0-th root of an element is not defined");
+        if q == 1 || a.is_zero() {
+            return Some(a.clone());
+        }
+        nth_root_in(a, q, self)
+    }
+
+    /// `c·x`: the reduction of an `s²` term.
+    fn scale(&self, x: &C) -> C {
+        match &self.scale {
+            Scale::MinusOne => -x.clone(),
+            Scale::Word(word) => {
+                let mut acc = C::zero_in(&self.ctx);
+                let bits = 64 - word.leading_zeros();
+                for i in (0..bits).rev() {
+                    if i + 1 != bits {
+                        let double = acc.clone();
+                        acc += &double;
+                    }
+                    if (word >> i) & 1 == 1 {
+                        acc += x;
+                    }
+                }
+                acc
+            }
+            Scale::Elem(c) => c.clone() * x,
+        }
+    }
+}
+
+impl<C: FpCoefficient> PowField for QuadraticExtElem<C> {
+    type Ctx = QuadraticExt<C>;
+
+    fn one_in(ext: &Self::Ctx) -> Self {
+        ext.one()
+    }
+
+    fn mul_in(x: &Self, y: &Self, ext: &Self::Ctx) -> Self {
+        ext.mul(x, y)
+    }
+
+    fn pow_in(x: &Self, exp: &UBig, ext: &Self::Ctx) -> Self {
+        ext.pow(x, exp)
+    }
+
+    fn group_order_in(ext: &Self::Ctx) -> UBig {
+        C::modulus(&ext.ctx).pow(2) - UBig::ONE
+    }
+
+    fn candidate_in(j: u64, ext: &Self::Ctx) -> Self {
+        // j + s: never a base-field element, where the search would be biased.
+        ext.elem(C::from_word(j, &ext.ctx), C::one_in(&ext.ctx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dashu_int::fast_div::ConstDivisor;
+    use dashu_int::modular::Reduced;
+    use dashu_int::monty::{Montgomery, MontgomeryRepr};
+    use dashu_ntheory::is_probable_prime;
+
+    use crate::in_ctx::PolyInCtx;
+
+    /// A deterministic word stream (the crate's test discipline — no `rand`).
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn next(&mut self) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            self.0 >> 11
+        }
+    }
+
+    /// v_q(n): the exponent of `q` in `n`.
+    fn valuation(mut n: u64, q: u64) -> usize {
+        let mut v = 0;
+        while n % q == 0 {
+            n /= q;
+            v += 1;
+        }
+        v
+    }
+
+    /// v_q(n) for a big `n`.
+    fn valuation_ubig(mut n: UBig, q: u64) -> usize {
+        let q = UBig::from(q);
+        let mut v = 0;
+        while (&n % &q).is_zero() {
+            n /= &q;
+            v += 1;
+        }
+        v
+    }
+
+    /// A 40-bit prime `p` with `v_q(p − 1) == t`, found by scanning the seeded stream.
+    fn prime_with_valuation(q: u64, t: usize, rng: &mut Lcg) -> u64 {
+        loop {
+            let p = (rng.next() >> 24) | (1 << 39) | 1;
+            if valuation(p - 1, q) == t && is_probable_prime(&UBig::from(p)) {
+                return p;
+            }
+        }
+    }
+
+    /// The q-th-root battery over one ring: `x^q` comes back through `nth_root` for
+    /// random `x`; for a prime `q` dividing `p − 1`, a certified non-q-th-power is
+    /// refused; and the two conventions (zero, `q = 1`).
+    fn nth_root_battery<C: FpCoefficient>(
+        ctx: C::Ctx,
+        q: usize,
+        rng: &mut Lcg,
+        check_non_power: bool,
+        trials: usize,
+    ) {
+        let order = C::modulus(&ctx) - UBig::ONE;
+        let q_big = UBig::from(q);
+        for _ in 0..trials {
+            let x = C::from_word(rng.next(), &ctx);
+            let a = C::pow_in(&x, &q_big, &ctx);
+            let r = nth_root(&a, q, ctx.clone()).expect("a q-th power has a q-th root");
+            assert!(C::pow_in(&r, &q_big, &ctx) == a);
+        }
+        let zero = C::zero_in(&ctx);
+        assert!(nth_root(&zero, q, ctx.clone()) == Some(zero));
+        let a = C::from_word(rng.next(), &ctx);
+        assert!(nth_root(&a, 1, ctx.clone()) == Some(a.clone()));
+
+        if check_non_power && (&order % &q_big).is_zero() {
+            // q prime, q | p − 1: a is a q-th power iff a^((p−1)/q) == 1. (When
+            // q ∤ p − 1 every element is a q-th power and there is nothing to refuse.)
+            let mut refused = 0;
+            for _ in 0..64 {
+                let a = C::from_word(rng.next(), &ctx);
+                if !C::pow_in(&a, &(&order / &q_big), &ctx).is_one() {
+                    assert!(nth_root(&a, q, ctx.clone()).is_none());
+                    refused += 1;
+                    break;
+                }
+            }
+            assert!(refused == 1, "a non-q-th power exists when q | p − 1");
+        }
+    }
+
+    #[test]
+    fn nth_root_over_every_valuation_of_p_minus_one() {
+        // q ∈ {3, 5, 7} against v_q(p − 1) = 0 (the bijection case) through 4, and q = 2
+        // against v_2(p − 1) = 1 through 5 (an odd prime always has p − 1 even) — every
+        // branch the kernel has, up to a four-digit discrete logarithm, on 40-bit primes
+        // found for the occasion.
+        let mut rng = Lcg(0x5EED_0001);
+        for q in [2usize, 3, 5, 7] {
+            for t in 1..=5usize {
+                let p = prime_with_valuation(q as u64, t, &mut rng);
+                assert_eq!(valuation_ubig(UBig::from(p) - UBig::ONE, q as u64), t);
+                let ring = ConstDivisor::new(UBig::from(p));
+                nth_root_battery::<Reduced>(&ring, q, &mut rng, true, 6);
+            }
+        }
+    }
+
+    #[test]
+    fn nth_root_over_mersenne_primes_and_the_montgomery_backend() {
+        // The Mersenne primes fix the valuations without a search. 2^521 − 2 = 2·(2^520 − 1)
+        // has v₃ = 1, v₅ = 2, v₇ = 0; 2^127 − 2 = 2·(2^126 − 1) has v₃ = 3, v₇ = 2, v₅ = 0.
+        let m521 = UBig::from(2u8).pow(521) - UBig::ONE;
+        let m127 = UBig::from(2u8).pow(127) - UBig::ONE;
+        assert_eq!(valuation_ubig(m521.clone() - UBig::ONE, 3), 1);
+        assert_eq!(valuation_ubig(m521.clone() - UBig::ONE, 5), 2);
+        assert_eq!(valuation_ubig(m521.clone() - UBig::ONE, 7), 0);
+        assert_eq!(valuation_ubig(m127.clone() - UBig::ONE, 3), 3);
+        assert_eq!(valuation_ubig(m127.clone() - UBig::ONE, 7), 2);
+        assert_eq!(valuation_ubig(m127.clone() - UBig::ONE, 5), 0);
+
+        let mut rng = Lcg(0x5EED_0002);
+        let ring = ConstDivisor::new(m521.clone());
+        for q in [3usize, 5, 7] {
+            nth_root_battery::<Reduced>(&ring, q, &mut rng, true, 3);
+        }
+        let ring = ConstDivisor::new(m127.clone());
+        for q in [3usize, 5, 7] {
+            nth_root_battery::<Reduced>(&ring, q, &mut rng, true, 4);
+        }
+
+        // The second backend, on the same prime and through the same code.
+        let monty = MontgomeryRepr::new(m127.clone());
+        for q in [2usize, 3, 5, 7] {
+            nth_root_battery::<Montgomery>(&monty, q, &mut rng, true, 3);
+        }
+        // And a deep two-adic logarithm: 998244353 − 1 = 2²³·7·17.
+        let ntt = MontgomeryRepr::new(UBig::from(998_244_353u32));
+        assert_eq!(valuation(998_244_352, 2), 23);
+        nth_root_battery::<Montgomery>(&ntt, 2, &mut rng, true, 4);
+    }
+
+    #[test]
+    fn nth_root_of_composite_q() {
+        // A composite `q` factors into prime roots, each verified on the way; the
+        // composition is a q-th root whatever roots of unity the steps pick. 998244353 − 1
+        // = 2²³·7·17 makes every even `q` here a deep two-adic case as well.
+        let mut rng = Lcg(0x5EED_0003);
+        for p in [1_000_000_007u64, 998_244_353] {
+            let ring = ConstDivisor::new(UBig::from(p));
+            for q in [4usize, 6, 8, 9, 12, 30, 49, 125, 360] {
+                nth_root_battery::<Reduced>(&ring, q, &mut rng, false, 4);
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "0-th root")]
+    fn nth_root_of_degree_zero_panics() {
+        let ring = ConstDivisor::new(UBig::from(7u8));
+        let _ = nth_root(&ring.reduce(2), 0, &ring);
+    }
+
+    /// `(re, im)` of a polynomial of degree ≤ 1 — the view the oracle is compared in.
+    fn pair<C: crate::ring::Ring>(p: &PolyInCtx<C>) -> (C, C) {
+        let zero = C::zero_in(p.ctx());
+        (
+            p.coeff(0).unwrap_or(&zero).clone(),
+            p.coeff(1).unwrap_or(&zero).clone(),
+        )
+    }
+
+    /// The extension battery over one base ring: `mul`/`sqr`/`pow`/`inv` against this
+    /// crate's own polynomial arithmetic modulo `x² − c` (an oracle independent of the
+    /// element type), and the field laws — the Frobenius is the conjugate, the norm is
+    /// `a^(p+1)`, every nonzero element inverts.
+    fn ext_battery<C: FpCoefficient>(ctx: &C::Ctx, rng: &mut Lcg) {
+        let ext = QuadraticExt::<C>::least_nonresidue(ctx.clone()).unwrap();
+        let p = ext.modulus();
+        let c = ext.nonresidue().clone();
+        assert!(C::sqrt_in(&c, ctx).is_none(), "c must be a non-residue");
+
+        let to_poly = |e: &QuadraticExtElem<C>| {
+            PolyInCtx::from_vec(ctx.clone(), vec![e.re().clone(), e.im().clone()])
+        };
+        let modulus = PolyInCtx::from_vec(
+            ctx.clone(),
+            vec![-c.clone(), C::zero_in(ctx), C::one_in(ctx)],
+        );
+        let rnd =
+            |rng: &mut Lcg| ext.elem(C::from_word(rng.next(), ctx), C::from_word(rng.next(), ctx));
+        let parts = |e: &QuadraticExtElem<C>| (e.re().clone(), e.im().clone());
+
+        for _ in 0..8 {
+            let (a, b) = (rnd(rng), rnd(rng));
+            let prod = ext.mul(&a, &b);
+            assert!(pair(&to_poly(&a).mul(&to_poly(&b)).rem(&modulus).unwrap()) == parts(&prod));
+            let sq = ext.sqr(&a);
+            assert!(pair(&to_poly(&a).sqr().rem(&modulus).unwrap()) == parts(&sq));
+            let e = UBig::from(rng.next() >> 8) | UBig::ONE;
+            let pw = ext.pow(&a, &e);
+            assert!(pair(&to_poly(&a).powmod(&e, &modulus).unwrap()) == parts(&pw));
+
+            // The extension is a ring: the sum and the difference are coordinatewise.
+            let s = a.add(&b);
+            assert!(parts(&s) == pair(&to_poly(&a).add(&to_poly(&b))));
+            let d = a.sub(&b);
+            assert!(parts(&d) == pair(&to_poly(&a).sub(&to_poly(&b))));
+            assert!(a.sub(&a).is_zero());
+            assert!(a.neg().neg() == a);
+
+            // The field laws: a^p = conj(a), N(a) = a^(p+1) = a·conj(a), a·a⁻¹ = 1.
+            assert!(ext.pow(&a, &p) == a.conj());
+            let norm = ext.norm(&a);
+            assert!(ext.pow(&a, &(p.clone() + UBig::ONE)).to_base() == Some(norm.clone()));
+            assert!(
+                pair(&to_poly(&a).mul(&to_poly(&a.conj())).rem(&modulus).unwrap())
+                    == (norm.clone(), C::zero_in(ctx))
+            );
+            if a.is_zero() {
+                assert!(ext.inv(&a).is_none());
+            } else {
+                let inv = ext.inv(&a).unwrap();
+                assert!(ext.mul(&a, &inv) == ext.one());
+                assert!(pair(&to_poly(&a).inverse(&modulus).unwrap().unwrap()) == parts(&inv));
+                // The inverse is the conjugate over the norm: a⁻¹·N(a) = conj(a).
+                assert!(ext.mul(&inv, &ext.from_base(norm.clone())) == a.conj());
+            }
+        }
+
+        // Embedding, the identities, and the accessors.
+        let x = C::from_word(rng.next(), ctx);
+        let e = ext.from_base(x.clone());
+        assert!(e.to_base() == Some(x.clone()));
+        assert!(parts(&e) == (x, C::zero_in(ctx)));
+        assert!(
+            ext.elem(C::zero_in(ctx), C::one_in(ctx))
+                .to_base()
+                .is_none()
+        );
+        assert!(parts(&ext.one()) == (C::one_in(ctx), C::zero_in(ctx)));
+        assert!(ext.zero().is_zero());
+    }
+
+    #[test]
+    fn quadratic_extension_against_the_polynomial_oracle() {
+        let mut rng = Lcg(0x5EED_0004);
+        // Every `Scale` branch among them: 7 ≡ 3 (mod 8) gives c = −1, 13 ≡ 5 (mod 8)
+        // gives c = 2, 17 ≡ 1 (mod 8) gives c = 3, and 2^61 − 1 ≡ 7 (mod 8) scans.
+        for p in [7u64, 13, 17, 2305843009213693951] {
+            let ring = ConstDivisor::new(UBig::from(p));
+            ext_battery::<Reduced>(&&ring, &mut rng);
+        }
+        let ring = ConstDivisor::new(UBig::from(2u8).pow(127) - UBig::ONE);
+        ext_battery::<Reduced>(&&ring, &mut rng);
+        let monty = MontgomeryRepr::new(UBig::from(2305843009213693951u64));
+        ext_battery::<Montgomery>(&&monty, &mut rng);
+    }
+
+    #[test]
+    fn the_nonresidue_choice_and_the_gate() {
+        let of = |m: u64| ConstDivisor::new(UBig::from(m));
+        // p ≡ 3 (mod 4): −1; p ≡ 5 (mod 8): 2; p ≡ 1 (mod 8): the least odd non-residue.
+        let (r7, r13, r17) = (of(7), of(13), of(17));
+        assert_eq!(
+            QuadraticExt::<Reduced>::least_nonresidue(&r7)
+                .unwrap()
+                .nonresidue()
+                .residue(),
+            UBig::from(6u8)
+        );
+        assert_eq!(
+            QuadraticExt::<Reduced>::least_nonresidue(&r13)
+                .unwrap()
+                .nonresidue()
+                .residue(),
+            UBig::from(2u8)
+        );
+        assert_eq!(
+            QuadraticExt::<Reduced>::least_nonresidue(&r17)
+                .unwrap()
+                .nonresidue()
+                .residue(),
+            UBig::from(3u8)
+        );
+        let ext = QuadraticExt::<Reduced>::least_nonresidue(&r7).unwrap();
+        assert_eq!(format!("{:?}", ext.one()), "(1 (mod 7)) + (0 (mod 7))·s");
+        // 𝔽₂ has no non-residue: every element is a square.
+        assert!(QuadraticExt::<Reduced>::least_nonresidue(&of(2)).is_none());
+
+        // The gate: squares and zero are refused, non-residues accepted — on both backends.
+        for square in [0u64, 1, 2, 4] {
+            assert!(QuadraticExt::<Reduced>::new(&r7, r7.reduce(square)).is_none());
+        }
+        for nonresidue in [3u64, 5, 6] {
+            assert!(QuadraticExt::<Reduced>::new(&r7, r7.reduce(nonresidue)).is_some());
+        }
+        let m11 = MontgomeryRepr::new(UBig::from(11u8));
+        assert!(QuadraticExt::<Montgomery>::new(&m11, m11.reduce(1)).is_none());
+        assert!(QuadraticExt::<Montgomery>::new(&m11, m11.reduce(2)).is_some());
+    }
+
+    #[test]
+    fn sqrt_nonresidue_lives_in_the_extension() {
+        // Every non-residue `d` of the base field has its root here, `(z·s)² = d`; a
+        // square is refused — its roots are down in the base field.
+        let ring = ConstDivisor::new(UBig::from(17u8));
+        let ext = QuadraticExt::<Reduced>::least_nonresidue(&ring).unwrap();
+        let squares: Vec<u64> = (0..17u64).map(|x| x * x % 17).collect();
+        for d in 0..17u64 {
+            let d = ring.reduce(d);
+            let residue: u64 = d.residue().to_string().parse().unwrap();
+            let root = ext.sqrt_nonresidue(&d);
+            if squares.contains(&residue) {
+                assert!(root.is_none(), "{residue} is a square");
+            } else {
+                let root = root.unwrap();
+                assert!(
+                    root.to_base().is_none(),
+                    "the root is outside the base field"
+                );
+                assert_eq!(ext.mul(&root, &root).to_base(), Some(d));
+            }
+        }
+    }
+
+    #[test]
+    fn nth_root_in_the_quadratic_extension() {
+        // The group has order p² − 1, so v_q(p² − 1) = v_q(p − 1) + v_q(p + 1). For the
+        // cube: p ≡ 1 (mod 3) with v₃(p − 1) = 1, 2, 3 and p ≡ 2 (mod 3) with
+        // v₃(p + 1) = 1, 2, 3, 4 — both sides of the cubic's residue table.
+        let mut rng = Lcg(0x5EED_0005);
+        for p in [7u64, 19, 109, 5, 17, 53, 647] {
+            let ring = ConstDivisor::new(UBig::from(p));
+            let ext = QuadraticExt::<Reduced>::least_nonresidue(&ring).unwrap();
+            let order = ext.modulus().pow(2) - UBig::ONE;
+            let rnd = |rng: &mut Lcg| {
+                ext.elem(
+                    Reduced::from_word(rng.next() % p, &&ring),
+                    Reduced::from_word(rng.next() % p, &&ring),
+                )
+            };
+            for q in [2usize, 3, 5, 7, 9] {
+                let q_big = UBig::from(q);
+                for _ in 0..4 {
+                    let a = ext.pow(&rnd(&mut rng), &q_big);
+                    let r = ext
+                        .nth_root(&a, q)
+                        .expect("a q-th power in F_p² has a root");
+                    assert_eq!(ext.pow(&r, &q_big), a);
+                }
+                if (&order % &q_big).is_zero() {
+                    // A certified non-q-th-power is refused.
+                    let mut refused = 0;
+                    for _ in 0..64 {
+                        let a = rnd(&mut rng);
+                        if ext.pow(&a, &(&order / &q_big)) != ext.one() {
+                            assert!(ext.nth_root(&a, q).is_none());
+                            refused += 1;
+                            break;
+                        }
+                    }
+                    assert_eq!(
+                        refused, 1,
+                        "a non-q-th-power exists in F_p² when q | p² − 1"
+                    );
+                }
+                // The conventions carry over.
+                assert!(ext.nth_root(&ext.zero(), q).unwrap().is_zero());
+                let a = rnd(&mut rng);
+                assert_eq!(ext.nth_root(&a, 1), Some(a.clone()));
+            }
+        }
+    }
+}
