@@ -359,9 +359,10 @@ pub fn reduced_forms<T: Into<IBig>>(d: T) -> Vec<QuadraticForm> {
 }
 
 /// Rejects anything that is not a negative discriminant: `d < 0` and `d ≡ 0, 1 (mod 4)` —
-/// equivalently `|d| ≡ 0 or 3 (mod 4)`.
+/// equivalently `|d| ≡ 0 or 3 (mod 4)`. Shared by the discriminant-typed surfaces of the
+/// crate (the forms, and Cornacchia's algorithm).
 #[track_caller]
-fn check_discriminant(d: &IBig, site: &str) {
+pub(crate) fn check_discriminant(d: &IBig, site: &str) {
     if d.sign() != Sign::Negative {
         panic!("{site}: {d} is not a negative discriminant (must be < 0 and ≡ 0 or 1 (mod 4))");
     }

@@ -4,11 +4,12 @@
 //!
 //! Run with: `cargo run -p dashu-quadratic --example quadratic_world`
 
+use dashu_int::fast_div::ConstDivisor;
 use dashu_int::{IBig, UBig};
 use dashu_ntheory::is_probable_prime;
 use dashu_quadratic::{
     ComplexQuadraticSurd, EisensteinInt, GaussianInt, QuadraticForm, QuadraticSurd, SqrtNeg2Int,
-    Tau7Int, pell_fundamental, pell_negative, reduced_forms,
+    Tau7Int, cornacchia, pell_fundamental, pell_negative, reduced_forms,
 };
 use dashu_ratio::RBig;
 
@@ -193,4 +194,23 @@ fn main() {
         reduced_forms(-4).len(),
         reduced_forms(-47).len()
     );
+
+    // -----------------------------------------------------------------------
+    // 8. Cornacchia: representation by the principal form.
+    // -----------------------------------------------------------------------
+    // Does the principal form of D = −20 represent 29? The square root of d mod n
+    // is the caller's (the modular ring is dashu-int's); the equation answers:
+    // 6² + 20·2² = 116 = 4·29.
+    let n = UBig::from(29u8);
+    let ring = ConstDivisor::new(n.clone());
+    let root = ring
+        .reduce(IBig::from(-20))
+        .sqrt()
+        .expect("−20 is a residue mod 29");
+    let (t, v) = cornacchia(&n, -20, &root.residue()).unwrap();
+    println!("t² + 20v² = 4·29: t = {t}, v = {v}");
+    assert_eq!(&t * &t + UBig::from(20u8) * (&v * &v), UBig::from(116u8));
+    // A root without a representation: −20 ≡ 1 (mod 7) has the root 1, yet
+    // t² + 20v² = 28 has no integral solution — the equation decides, not the root.
+    assert_eq!(cornacchia(&UBig::from(7u8), -20, &UBig::from(1u8)), None);
 }

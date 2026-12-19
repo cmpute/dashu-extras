@@ -12,7 +12,9 @@ the five norm-Euclidean imaginary integer rings, periodic continued fractions �
 Phase 2 both complete: `ComplexQuadraticSurd`, the algebraic-integer predicates, `xgcd`,
 canonical `factor()`, `serde`/`rand`; Phase 3 also complete (2026-12): the binary
 quadratic forms of negative discriminant — `QuadraticForm`, `reduced_forms`, the
-Dirichlet class group, issue #1). A crate under active construction keeps its design &
+Dirichlet class group, issue #1; and Cornacchia's algorithm (issue #5): `t² + |d|·v² = 4n`
+from a root of `d` mod `n` — the principal form's representation, riding dashu-int's
+`PartialEuclid`). A crate under active construction keeps its design &
 stage roadmap in a `PLAN.md` next to its sources — check it before starting work; every
 closed plan is removed with its final stage (`dashu-ball`'s with Phase 1 and `dashu-poly`'s
 with its full roadmap, both 2026-09; `dashu-algebraic`'s with stage Q and `dashu-quadratic`'s v1
@@ -207,6 +209,24 @@ workspace-wide performance backlog lives in the repo-root `PERF.md`.
   reduction perturbations, group laws over every discriminant `|d| ≤ 500`, and the
   Hermite-style ideal product as `compose`'s second opinion. The five norm-Euclidean
   rings are this theory's class-number-1 discriminants.
+- Cornacchia's algorithm (issue #5): `cornacchia(n, d, sqrt_d)` decides `t² + |d|·v² = 4n`
+  — the principal form's representation of `n` (Cohen 1.5.3, the modified Cornacchia).
+  The root is parity-lifted (`x₀ ≡ √d (mod n)`, `x₀ ≡ d (mod 2)` — both roots and all
+  lifts collapse onto it), the stop-early Euclid is `dashu_base::PartialEuclid` on
+  `(2n, x₀)` with bound `2⌊√n⌋` (the trait's exact-crossing guarantee is what the
+  correctness proof leans on), and `4n − b²` must be `|d|` times a square (`DivExact`,
+  then `sqrt_rem`). Preconditions panic (the forms' `check_discriminant`, odd `n`,
+  `gcd(n, d) = 1`); a wrong `sqrt_d` is only debug-asserted — in release it can at most
+  cost a `None`, the identity holds on every return. `n = 1` short-circuits to
+  `Some((2, 0))` (`partial_euclid`'s `a > bound` would trip on the trivial pair).
+  `sqrt_d` is an input by boundary — the modular square root is `dashu-int`'s. The
+  exhaustive small-oracle test brute-forces every `|d| ≤ 1000` × prime `p < 10⁴`
+  against the explicit bounds; the big sizes pin on
+  `tests/data/cornacchia_fixtures.gp` (PARI `qfbsolve` vs the reduced prime form) and
+  the class-number-one certainties. **`PartialEuclid` is unreleased as of dashu 0.6.x**
+  — the crate builds through the workspace `[patch.crates-io]` checkout, and the
+  `dashu-int`/`dashu-base` version requirements must not move past it until a dashu
+  release carries the trait (see the comment in `quadratic/Cargo.toml`).
 - `QuadraticSurd` is the canonical integer quadruple `(p, q, d, r)`: `r > 0`, three-way
   primitive, squarefree `d > 1` unless `q = 0` (then the rational canonical `d = 1`) —
   equality is structural. The parts are divided by their gcd through `dashu-int`'s exact
