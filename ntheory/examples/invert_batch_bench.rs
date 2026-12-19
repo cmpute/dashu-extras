@@ -158,9 +158,12 @@ fn main() {
 
     // The dispatch arbitration: the two backends' own ring-method batches over
     // pre-reduced elements, plus the per-element entry and exit the values shape adds
-    // on top of either — the arithmetic that decides whether a dispatch should exist at
-    // all. The measured `invert_batch` column (always the Barrett ring) anchors the
-    // barrett estimate; the monty estimate never catches up, at any size measured.
+    // on top of either — the arithmetic that pins `MONTY_MIN_BITS`. Pinned to
+    // never-Montgomery today (the ring-method advantage peaks at 27%/1 024 bits and
+    // turns negative from 16 384, while the boundary costs it two multiplications per
+    // element); the SIMD-accelerated Montgomery re-runs this table and moves the one
+    // constant. The measured `invert_batch` column anchors the estimate of the band
+    // the dispatch actually picks (the Barrett ring today).
     println!("\ndispatch crossover (k = {UNITS} units; est = ring batch + k·enter + k·exit)");
     println!(
         "{:>6} {:>10} {:>10} {:>9} {:>9} {:>8} {:>8} {:>10} {:>10} {:>10}",

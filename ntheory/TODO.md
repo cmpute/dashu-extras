@@ -95,8 +95,8 @@ so that they are not re-litigated:
   and no symbol of its own; `num-modular` is a direct dependency only to bring that trait,
   the word-sized `mulm`/`invm` and the sieve's `PreModInv` into scope. The line the batch
   tools ride is different: algorithms over *plain* integers are this crate's —
-  `invert_batch` and the product/remainder trees (2026-12, `batch.rs`), the inversion
-  running on `dashu-int`'s ring machinery internally, no ring types exposed.
+  `invert_batch` and the product/remainder trees (2026-12, `batch.rs`) run on `dashu-int`'s
+  rings internally without exposing ring types.
 - **Polynomial factorization stays in `dashu-poly`** — Rabin, Cantor–Zassenhaus and Hensel
   lifting live with the rest of the polynomial algebra. `dashu-poly` depends on this crate
   for `is_probable_prime` (the good-prime scan of ℤ factorization), never the reverse. That

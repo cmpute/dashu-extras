@@ -56,11 +56,13 @@ workspace-wide performance backlog lives in the repo-root `PERF.md`.
   operations on ℤ/n they rest on (modular powering, the Jacobi symbol, the modular square
   root) are `dashu-int`'s, on `Reduced`/`Montgomery`, and are never wrapped here — the
   exception being the *batch* algorithms over plain values (the product/remainder trees
-  and `invert_batch`, both in `batch.rs`, 2026-12), the inversion running on `dashu-int`'s
-  ring machinery internally, no ring types exposed — the values shape's own entry/exit
-  arithmetic keeps the Montgomery ring's ring-method advantage from ever covering its two
-  form conversions per element, so the inversion always runs the Barrett ring
-  (`examples/invert_batch_bench.rs`'s crossover section is the standing measurement). No features
+  and `invert_batch`, both in `batch.rs`, 2026-12), the inversion dispatched over
+  `dashu-int`'s two rings internally, no ring types exposed — `MONTY_MIN_BITS` is pinned
+  to never-Montgomery by the crossover measurement (the values boundary costs it two
+  multiplications per element against a ring-method advantage that peaks at 27% and
+  turns negative from 16 384 bits), waiting for the SIMD-accelerated Montgomery to move
+  one constant (`examples/invert_batch_bench.rs`'s crossover section is the standing
+  measurement). No features
   and no workspace dependency: `dashu-poly` and `dashu-quadratic` depend on this crate, never
   the reverse. (A feature-gated reverse edge is not an option — cargo rejects the cycle even
   when the feature is off.)

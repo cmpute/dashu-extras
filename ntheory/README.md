@@ -62,7 +62,7 @@ Everything is deterministic — fixed bases and parameters, value-derived seeds 
 constants, the sieve's polynomial groups), bit-identical across runs. Operations on ℤ/n (modular powering, the Jacobi symbol, the modular square root)
 are `dashu-int`'s, on its `Reduced` and `Montgomery` ring elements, and are not wrapped here;
 the batch shape over plain values is — the product/remainder trees and `invert_batch`,
-the inversion running on `dashu-int`'s ring machinery internally, no ring types exposed.
+running on `dashu-int`'s rings internally without exposing ring types.
 
 The dividing line of the workspace: the statements about ℤ live here, and a structure's own
 factorization lives with the structure — `IntPoly::factor` in `dashu-poly`,

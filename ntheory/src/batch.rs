@@ -26,20 +26,27 @@
 //! product of units is a unit), so every good element still gets its exact inverse and
 //! every bad one its exact gcd.
 //!
-//! The inversion runs on `dashu-int`'s Barrett ring and answers in plain values. The
-//! Montgomery ring's own batch is cheaper where its multiplication wins — by 27% at
-//! 1 024 bits, its peak — but the values shape adds one entry and one exit per element,
-//! and in Montgomery form those conversions cost a multiplication each (in the Barrett
-//! ring, a remainder and a shift). The advantage never covers that boundary: measured
-//! from 512 to 32 768 bits, it decays past 8 192 and turns negative from 16 384, where
-//! even the Montgomery ring's own batch loses (the crossover section of
-//! `examples/invert_batch_bench.rs` is the standing measurement).
+//! The inversion runs on `dashu-int`'s two modular backends and answers in plain
+//! values, dispatched by size on an odd modulus. Today the dispatch never leaves the
+//! Barrett ring: the values shape adds one entry and one exit per element, and in
+//! Montgomery form those conversions cost a multiplication each (in the Barrett ring, a
+//! remainder and a shift), while the Montgomery ring's own batch advantage peaks at 27%
+//! (1 024 bits) and decays — gone past 8 192, negative from 16 384, where even its own
+//! batch loses (the crossover section of `examples/invert_batch_bench.rs` is the
+//! standing measurement). The switch stays because the SIMD-accelerated Montgomery in
+//! flight is expected to move it: a new threshold is one constant against that table.
 
+use core::ops::MulAssign;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 use dashu_base::{BitTest, ExtendedGcd, UnsignedAbs};
-use dashu_int::{IBig, UBig, fast_div::ConstDivisor, modular::Reduced};
+use dashu_int::{
+    IBig, UBig,
+    fast_div::ConstDivisor,
+    modular::Reduced,
+    monty::{Montgomery, MontgomeryRepr},
+};
 
 /// A balanced product tree of `leaves`: level 0 is the input, every other level the pairwise
 /// products of the level below (an odd level's last node carried up unchanged), the last
@@ -418,6 +425,18 @@ impl Inversion {
     }
 }
 
+/// The bit size from which an odd modulus's batch runs in the Montgomery ring.
+///
+/// The crossover measurement pins it at the top of the range for now: the values
+/// boundary costs Montgomery one multiplication per entry and one per exit, and its
+/// ring-method advantage over the Barrett ring — 27% at the 1 024-bit peak, decaying
+/// past 8 192 and negative from 16 384, where even its own batch loses — never covers
+/// it (the crossover section of `examples/invert_batch_bench.rs` is the table a new
+/// value has to answer to). The switch exists for the SIMD-accelerated Montgomery in
+/// flight: when its advantage covers the boundary from some size up, this constant
+/// moves and nothing else does.
+const MONTY_MIN_BITS: usize = usize::MAX;
+
 /// The modular inverses of many elements under one modulus, in input order.
 ///
 /// The batch replaces the `k` extended gcds of the element-by-element inverses by one
@@ -459,18 +478,68 @@ impl Inversion {
 /// // 33 wraps to 3, and still carries only its own gcd
 /// assert_eq!(results[2], Inversion::NonInvertible(UBig::from(3u8)));
 /// ```
+// The allow is the threshold itself: it sits at the type's maximum today — the
+// crossover measurement's verdict — and the lint's objection is to exactly the
+// comparison whose extreme value is the point.
+#[allow(clippy::absurd_extreme_comparisons)]
 pub fn invert_batch(xs: &[UBig], modulus: &UBig) -> Vec<Inversion> {
-    // panics on the zero modulus, as `ConstDivisor::new` does
-    let ring = ConstDivisor::new(modulus.clone());
-    invert_batch_ring(&ring, xs, modulus)
+    if modulus.bit(0) && modulus.bit_len() >= MONTY_MIN_BITS {
+        let ring = MontgomeryRepr::new_with_spectra(modulus.clone());
+        invert_batch_ring(&ring, xs, modulus)
+    } else {
+        // panics on the zero modulus, as `ConstDivisor::new` does
+        let ring = ConstDivisor::new(modulus.clone());
+        invert_batch_ring(&ring, xs, modulus)
+    }
 }
 
-/// The batch driver over the Barrett ring: the prefix products built in the result
-/// slots, one extended gcd per resolved range, the good ranges unwound backward and the
-/// bad ones bisected. The elements multiply in place in the Barrett form, and the ring
-/// is left only at the decision points (the extended gcds) and at the answers.
-/// `modulus` is the ring's modulus as a plain value.
-fn invert_batch_ring<'a>(ring: &'a ConstDivisor, xs: &[UBig], modulus: &UBig) -> Vec<Inversion> {
+/// The one ring abstraction the batch driver needs, over `dashu-int`'s two modular
+/// backends. The elements multiply in place inside the ring — the Barrett or Montgomery
+/// form — and the ring is left only at the decision points (the extended gcds) and at
+/// the answers.
+trait BatchRing<'a> {
+    /// One element of the ring, borrowing it for `'a`.
+    type Elem: Clone + for<'x> MulAssign<&'x Self::Elem>;
+
+    /// Enter the ring. The value wraps, so any value works.
+    fn enter(&'a self, x: UBig) -> Self::Elem;
+
+    /// The element's plain residue in `0..modulus`.
+    fn plain(elem: &Self::Elem) -> UBig;
+}
+
+impl<'a> BatchRing<'a> for ConstDivisor {
+    type Elem = Reduced<'a>;
+
+    fn enter(&'a self, x: UBig) -> Reduced<'a> {
+        ConstDivisor::reduce(self, x)
+    }
+
+    fn plain(elem: &Reduced<'a>) -> UBig {
+        elem.residue()
+    }
+}
+
+impl<'a> BatchRing<'a> for MontgomeryRepr {
+    type Elem = Montgomery<'a>;
+
+    fn enter(&'a self, x: UBig) -> Montgomery<'a> {
+        MontgomeryRepr::reduce(self, x)
+    }
+
+    fn plain(elem: &Montgomery<'a>) -> UBig {
+        elem.residue()
+    }
+}
+
+/// The batch driver over one ring: the prefix products built in the result slots, one
+/// extended gcd per resolved range, the good ranges unwound backward and the bad ones
+/// bisected. `modulus` is the ring's modulus as a plain value.
+fn invert_batch_ring<'a, R: BatchRing<'a>>(
+    ring: &'a R,
+    xs: &[UBig],
+    modulus: &UBig,
+) -> Vec<Inversion> {
     /// One slot per element: a prefix product of the range being resolved (initially
     /// the element itself), replaced in place by the backward pass — or the final
     /// answer.
@@ -487,8 +556,8 @@ fn invert_batch_ring<'a>(ring: &'a ConstDivisor, xs: &[UBig], modulus: &UBig) ->
     // The elements are entered once (re-entering would remultiply; the resets and the
     // leaves clone them), and the slots start as the elements themselves — the base of
     // the top range's prefix products. Every revisited range resets its slots.
-    let elems: Vec<Reduced<'a>> = xs.iter().map(|x| ring.reduce(x.clone())).collect();
-    let mut out: Vec<Slot<Reduced<'a>>> = elems.iter().cloned().map(Slot::Prefix).collect();
+    let elems: Vec<R::Elem> = xs.iter().map(|x| ring.enter(x.clone())).collect();
+    let mut out: Vec<Slot<R::Elem>> = elems.iter().cloned().map(Slot::Prefix).collect();
     // Ranges still to resolve, as (lo, hi, the slots hold a previous range's prefixes
     // and must be reset to the elements).
     let mut stack: Vec<(usize, usize, bool)> = vec![(0, k, false)];
@@ -497,7 +566,7 @@ fn invert_batch_ring<'a>(ring: &'a ConstDivisor, xs: &[UBig], modulus: &UBig) ->
         // A single element is answered by its own extended gcd: the exact inverse or
         // the exact gcd with the modulus.
         if hi - lo == 1 {
-            out[lo] = Slot::Done(leaf_inversion(elems[lo].residue(), modulus));
+            out[lo] = Slot::Done(leaf_inversion(R::plain(&elems[lo]), modulus));
             continue;
         }
         if reset {
@@ -523,14 +592,14 @@ fn invert_batch_ring<'a>(ring: &'a ConstDivisor, xs: &[UBig], modulus: &UBig) ->
         // the modulus sends the bisection into both halves (only the bad one recurses
         // further — a product of units is a unit).
         let total = match &out[hi - 1] {
-            Slot::Prefix(v) => v.residue(),
+            Slot::Prefix(v) => R::plain(v),
             Slot::Done(_) => unreachable!("the range is pending"),
         };
         let (g, a, _) = total.gcd_ext(modulus.clone());
         if g.is_one() {
             // acc = (x_lo · … · x_{hi−1})⁻¹, entered from the Bézout coefficient of
             // the total product; out[i] = acc · P_{i−1} and acc *= x_i, descending.
-            let mut acc = ring.reduce(into_range(a, modulus));
+            let mut acc = ring.enter(into_range(a, modulus));
             for i in (lo + 1..hi).rev() {
                 let (head, tail) = out.split_at_mut(i);
                 let rhs = match &head[i - 1] {
@@ -539,10 +608,10 @@ fn invert_batch_ring<'a>(ring: &'a ConstDivisor, xs: &[UBig], modulus: &UBig) ->
                 };
                 let mut prod = acc.clone();
                 prod *= rhs;
-                tail[0] = Slot::Done(Inversion::Inverse(prod.residue()));
+                tail[0] = Slot::Done(Inversion::Inverse(R::plain(&prod)));
                 acc *= &elems[i];
             }
-            out[lo] = Slot::Done(Inversion::Inverse(acc.residue()));
+            out[lo] = Slot::Done(Inversion::Inverse(R::plain(&acc)));
         } else {
             let mid = lo + (hi - lo) / 2;
             stack.push((lo, mid, true));
