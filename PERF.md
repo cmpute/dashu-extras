@@ -87,10 +87,16 @@ upstream, this crate's engines move there):
    (the dense elimination is `O(k²·R)` over an `R·(k + R)`-bit matrix — 7% of the time and a
    few megabytes at 60 digits, a gigabyte and minutes around 90), threads, and MPQS/NFS at
    the asymptotic end.
-3. **Batch cofactor handling** — product-tree batch gcd/trial division (Bernstein-style)
-   over many values at once, for bulk `factor` workloads (the integer rings' `factor()`
-   over element norms among them); GPU-style batching stays out of scope (a CPU `std`
-   crate).
+3. **Batch cofactor handling** — the trial-division half landed (2026-12): `product_tree` /
+   `remainder_tree` / `batch_remainders` (with `product`, `primorial` and
+   `primorial_segments` above the sieve) — the primorial below 2²⁵ against 300 curve orders
+   of 4000 bits measured at 1.0 s against 10.8 s of direct `%` (11×). What stays open: the
+   **batch gcd** (Bernstein's gcd over many values at once — the same product/remainder
+   tree is its substrate, so the door stays open), and threads inside the crate — the
+   engines are single-threaded and deterministic by decision, so the per-piece parallel
+   shape (`remainder_tree_pieces`, whose pieces are the factors of a primorial) is the
+   consumer's hook, not a `_with(threads)` surface here. GPU-style batching stays out of
+   scope (a CPU `std` crate).
 4. **Barrett/Montgomery crossover below 256 bits** — the kernels run on `MontgomeryRepr`
    at every size, untuned at the small end where `dashu-int`'s own guidance still favors
    Barrett (Montgomery pulls ahead from roughly 256 bits). Nothing depends on the choice;

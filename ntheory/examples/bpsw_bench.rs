@@ -247,7 +247,7 @@ fn main() {
         // MR op count: squarings ≈ bits − 1, windowed muls ≈ bits/(w+1), plus s in the strong loop.
         let n_minus_1 = p0 - UBig::from(1u8);
         let s = n_minus_1.trailing_zeros().unwrap();
-        let mrops = (p0.bit_len() - 1) + p0.bit_len() / 5 + s as usize;
+        let mrops = (p0.bit_len() - 1) + p0.bit_len() / 5 + s;
 
         let (_, allocs, alloc_bytes) = alloc_delta(|| is_probable_prime(black_box(p0)));
 

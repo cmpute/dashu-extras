@@ -45,13 +45,19 @@ Additions to the crate root's free functions:
    modulus, an even modulus answered only for 0 and 1. The completion needs the
    factorization, so it is this crate's to provide; no consumer yet (`dashu-quadratic`'s
    `minpoly_roots_mod` only asks prime moduli).
-9. **A public prime sieve, or bulk prime generation** — returns only if ever asked for.
-   The needs today are served privately: `factor_over_z`'s good-prime scan takes the first
-   few primes through `is_probable_prime`, and the quadratic sieve's factor base runs on the
-   crate-internal Eratosthenes sieve.
+9. **A public prime sieve** — landed as `prime_segments` / `primes_up_to` (2026-12): the
+   segmented, odd-only sieve of Eratosthenes (2¹⁹ numbers a segment, the base primes ≤
+   √limit sieved once), with `primorial` and `primorial_segments` on top, and the batch
+   remainder shapes (`product_tree` / `remainder_tree` / `batch_remainders` /
+   `remainder_tree_pieces` — `PERF.md`, dashu-ntheory #3) as the consumer-shaped
+   companions. The crate's own prime lists run on it now (`factor_pm1`'s stage-one primes
+   and the quadratic sieve's factor base); `factor_over_z`'s good-prime scan in
+   `dashu-poly` stays on `is_probable_prime`, a handful of tiny candidates. Bulk *generation*
+   beyond the list — `next_prime` / `prev_prime` (#1) — stays open.
 10. **The heavier factoring engines** — ECM, the sieve's next steps (block and bucket
-    sieving, several large primes, MPQS, NFS at the asymptotic end), batch cofactor handling:
-    `PERF.md`, dashu-ntheory #1–3. The compact SIQS itself landed as `factor_siqs`
+    sieving, several large primes, MPQS, NFS at the asymptotic end), the batch gcd half of
+    batch cofactor handling: `PERF.md`, dashu-ntheory #1–3 (the trial-division half of #3
+    landed with #9, 2026-12). The compact SIQS itself landed as `factor_siqs`
     (2026-12).
 11. **van Hoeij / LLL recombination** for `factor_over_z`, replacing the exponential subset
     search — `dashu-poly`'s item (`PERF.md`, dashu-poly #4); listed here only for the

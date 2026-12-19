@@ -27,6 +27,16 @@
 //!   stage behind it.
 //! - [`squarefree_part`] — the decomposition `n = f²·d₀` with `d₀` squarefree, as `(d₀, f)`.
 //! - [`is_squarefree`] — whether `n` is divisible by no square but 1.
+//! - [`prime_segments`] / [`primes_up_to`] — the primes by segment, and all of them at once:
+//!   the sieve of Eratosthenes, segmented and odd-only, so a large limit costs no more than
+//!   one segment in memory.
+//! - [`primorial`] / [`primorial_segments`] — the product of the primes up to a limit, whole
+//!   or as one piece per sieve segment.
+//! - [`product_tree`] / [`product`] — the balanced product tree, and the balanced product
+//!   with the small factors first.
+//! - [`remainder_tree`] / [`remainder_tree_pieces`] / [`batch_remainders`] — `x` reduced
+//!   against many moduli at once: the batch trial division of a product-tree descent, whole
+//!   or by pieces.
 //!
 //! The statements about ℤ are this crate's. The operations on ℤ/n that they rest on —
 //! modular powering, the Jacobi symbol, the modular square root — are `dashu-int`'s, on its
@@ -56,6 +66,18 @@
 //! assert!(!is_squarefree(&UBig::from(360u16)));
 //! ```
 //!
+//! The batch shapes: a value against every prime below 30 at once — the primorial takes one
+//! large division where direct `%` takes ten:
+//!
+//! ```
+//! # use dashu_int::UBig;
+//! # use dashu_ntheory::{batch_remainders, primorial, primes_up_to};
+//! let moduli: Vec<_> = primes_up_to(30).into_iter().map(UBig::from).collect();
+//! let x = (UBig::from(1u8) << 100) + UBig::from(12345u16);
+//! let residues = batch_remainders(&x, &moduli);
+//! assert!(residues.iter().zip(&moduli).all(|(r, m)| &x % m == *r));
+//! ```
+//!
 //! [dashu]: https://github.com/cmpute/dashu
 //! [`dashu-extras`]: https://github.com/cmpute/dashu-extras
 
@@ -63,6 +85,8 @@
 #![deny(clippy::dbg_macro)]
 #![deny(clippy::let_underscore_must_use)]
 
+/// The balanced products and the batch remainders — product-tree trial division.
+mod batch;
 /// The canonical prime factorization, and the engines behind it.
 mod factor;
 /// The strong Lucas probable-prime test — the second half of BPSW.
@@ -71,6 +95,8 @@ mod lucas;
 mod miller_rabin;
 /// The primality entry point and its three-tier dispatch.
 mod primality;
+/// The segmented prime sieve, and the primorial.
+mod primes;
 /// Brent's Pollard-rho — the engine behind `factor_rho`.
 mod rho;
 /// The self-initializing quadratic sieve — the engine behind `factor_siqs`.
@@ -78,6 +104,8 @@ mod siqs;
 /// The squarefree decomposition `n = f²·d₀`.
 mod squarefree;
 
+pub use batch::{batch_remainders, product, product_tree, remainder_tree, remainder_tree_pieces};
 pub use factor::{factor, factor_fermat, factor_pm1, factor_rho, factor_siqs, factor_td};
 pub use primality::is_probable_prime;
+pub use primes::{prime_segments, primes_up_to, primorial, primorial_segments};
 pub use squarefree::{is_squarefree, squarefree_part};

@@ -6,7 +6,8 @@ use dashu_base::{BitTest, Gcd, SquareRootRem};
 use dashu_int::{UBig, Word, monty::MontgomeryRepr};
 use rand::{Rng, SeedableRng, rngs::Xoshiro256PlusPlus};
 
-use crate::primality::{SMALL_PRIMES, is_probable_prime, sieve};
+use crate::primality::{SMALL_PRIMES, is_probable_prime};
+use crate::primes::primes_up_to;
 use crate::rho::pollard_rho_split;
 use crate::siqs::siqs_split;
 
@@ -368,13 +369,7 @@ fn pm1_split(n: &UBig) -> Option<UBig> {
 /// The primes up to [`PM1_B1`], sieved once and shared by every call.
 fn pm1_primes() -> &'static [u64] {
     static PRIMES: OnceLock<Vec<u64>> = OnceLock::new();
-    PRIMES.get_or_init(|| {
-        let flags = sieve(PM1_B1 as usize);
-        (2..=PM1_B1 as usize)
-            .filter(|&v| flags[v])
-            .map(|v| v as u64)
-            .collect()
-    })
+    PRIMES.get_or_init(|| primes_up_to(PM1_B1).iter().map(|&p| p as u64).collect())
 }
 
 /// Trial division: the primes below 100, then the odd numbers from 101 — each divided out

@@ -1,6 +1,7 @@
 `dashu-extras` is a workspace of higher-level numeric crates built on the published `dashu-*` crates.
 Current members: `dashu-ball` (ball/interval arithmetic), `dashu-ntheory` (elementary number
-theory — primality testing, integer factorization, the squarefree part; complete, and the
+theory — primality testing, integer factorization, the squarefree part, the prime sieve and
+the batch remainders; complete, and the
 floor crate: no workspace dependency, no features), `dashu-poly` (polynomials, generic over an
 algebraic tier of coefficients),
 `dashu-algebraic` (exact real
@@ -95,6 +96,20 @@ workspace-wide performance backlog lives in the repo-root `PERF.md`.
   Hensel 2-adic exact division in place, `Some(0)` when the factor does not divide — never
   `div_rem_assign`, which stores the quotient even on an inexact division and turns the
   divisibility loop into an unbounded one.
+- The prime sieve and the batch remainders (`primes.rs` / `batch.rs`): `prime_segments` is
+  the segmented, odd-only Eratosthenes — `2¹⁹` numbers a segment (one bit per odd number,
+  32 KiB of flags whatever the limit), the base primes ≤ `√limit` from a small monolithic
+  sieve, every yielded vector nonempty, `2` first. The batch shapes are a balanced product
+  tree (`product` picks the two least partial products by bit length) plus one descent —
+  a division per node, a carry wherever the residue is already below it. **`remainder_tree_pieces`
+  is multiplicative** — `(Π pieces) mod leaf`, its pieces the *factors* of a primorial
+  (`primorial_segments`, four primes per `u128` leaf) — because a product's residue is the
+  product of the residues; an additive "(Σ pieces) mod leaf" contract would be wrong (the
+  pieces of a bit-split carry positional weights). The crate spawns no threads: the pieces
+  are the consumer's parallel hook, every level of every descent an independent batch.
+  `primality::sieve` is test-only now — the monolithic oracle the new sieve's tests (and
+  the primality tests) are checked against; the crate's own prime lists
+  (`factor_pm1`'s and the SIQS factor base's) run on `primes_up_to` / `prime_segments`.
 - SIQS (`siqs.rs`, the compact single-large-prime engine, no dependency beyond the crate's,
   single-threaded): the parameters are functions of the size alone and were measured
   on twin-prime semiprimes — `k = exp(0.34·√(ln n·ln ln n))` factor-base primes, the
