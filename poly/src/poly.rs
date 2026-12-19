@@ -2,7 +2,7 @@
 //!
 //! [`Poly<C>`](Poly) stores its coefficients in a [`SmallVec`] buffer in **ascending** order
 //! (`coeffs[i]` is the coefficient of `x^i`), inline up to
-//! [`POLY_INLINE_CAP`](crate::POLY_INLINE_CAP) coefficients and spilling to the heap beyond —
+//! [`POLY_INLINE_CAP`] coefficients and spilling to the heap beyond —
 //! small polynomials never touch the allocator, the buffer discipline bignum libraries
 //! standardize on for the low-degree regime.
 //!

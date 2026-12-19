@@ -23,6 +23,13 @@
 //! GCD family (monic Euclid with `lcm`/`xgcd`, fraction-free PRS over ℤ), resultant and
 //! discriminant, Yun squarefree decomposition; `PolyInCtx`/`ModPoly` over ℤ/n with
 //! `Result`-shaped division and inversion, Horner evaluation and monic normalization;
+//! `FpRing`/`FpPoly`, the certified prime-field surface — the modulus passes
+//! `is_probable_prime` once per ring, and division, gcd and factorization are infallible
+//! on it;
+//! the 𝔽_p primitives behind radical root-taking (`nth_root` by
+//! Adleman–Manders–Miller, the quadratic extension `𝔽_p²`) and root finding under the
+//! splits-completely contract (`FpPoly::roots_split`/`root_split`: radicals in degrees
+//! 2–4, random splitting above, every answer verified against the polynomial);
 //! factorization over 𝔽_p (Cantor–Zassenhaus) and ℤ
 //! (Hensel + recombination); Sturm sequences, real-root isolation and exact comparison;
 //! validated evaluation and ball-certified roots; and the float tier with complex root
@@ -73,6 +80,13 @@
 /// `Poly<C>` keeps a single spelling everywhere.
 pub const POLY_INLINE_CAP: usize = 4;
 
+/// The certified prime-field surface: `FpRing`/`FpPoly` — 𝔽_p as a ring whose modulus
+/// passed `is_probable_prime`, with polynomials whose division, gcd and factorization are
+/// infallible.
+pub mod fp;
+/// The prime-field primitives behind radical root-taking: the q-th root of a q-th power
+/// (Adleman–Manders–Miller) and the quadratic extension `𝔽_p² = 𝔽_p[s]/(s² − c)`.
+pub mod fp_ext;
 /// Polynomials over context-carrying coefficients (ℤ/n): `PolyInCtx`/`ModPoly`.
 pub mod in_ctx;
 /// The `poly![a, b, c]` construction macro (ascending coefficient list).
@@ -122,6 +136,9 @@ mod pow;
 mod resultant;
 /// Real root isolation, refinement, integer parts.
 mod roots;
+/// Root finding under the splits-completely contract — the engines behind
+/// `FpPoly::roots_split`/`root_split`: radicals in degrees 2–4, random splitting above.
+mod roots_split;
 /// Squarefree decomposition (Yun), the squarefree predicate, deflation.
 mod squarefree;
 /// Sturm sequences and exact real-root counting.
@@ -130,6 +147,8 @@ mod sturm;
 pub use ball_eval::{eval_ball, sgn_at};
 pub use factor_fp::FpCoefficient;
 pub use factor_z::factor_over_z;
+pub use fp::{FpBarrettPoly, FpBarrettRing, FpMontyPoly, FpMontyRing, FpPoly, FpRing};
+pub use fp_ext::{Fp2Barrett, Fp2Monty, QuadraticExt, QuadraticExtElem, nth_root};
 pub use in_ctx::{ModPoly, PolyInCtx};
 pub use lift::CanLiftRational;
 pub use parse::ParsePolyError;

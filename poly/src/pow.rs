@@ -59,10 +59,13 @@ impl<C: Ring<Ctx = ()>> Poly<C> {
     }
 
     /// The formal derivative `d(self)/dx`: `Σ (i+1)·c_{i+1}·x^i`. The derivative of a constant
-    /// is the zero polynomial.
+    /// is the zero polynomial — and so is that of the zero polynomial itself.
     pub fn derivative(&self) -> Self {
         debug_assert!(self.is_normal());
-        let out = self.coeffs[1..]
+        let out = self
+            .coeffs
+            .get(1..)
+            .unwrap_or(&[])
             .iter()
             .enumerate()
             .map(|(i, c)| c.clone() * &coeff_weight::<C>(i + 1))
@@ -178,9 +181,12 @@ mod tests {
         // math: d(xⁿ) = n·xⁿ⁻¹
         let x3 = Poly::<IBig>::monomial(3);
         assert_eq!(x3.derivative(), ip(&[0, 0, 3]));
-        // Derivative of a constant is the zero polynomial.
+        // Derivative of a constant is the zero polynomial — and so is the zero polynomial's
+        // own, which used to index past the empty buffer.
         assert_eq!(ip(&[7]).derivative(), Poly::<IBig>::zero());
         assert!(ip(&[7]).derivative().is_normal());
+        assert_eq!(Poly::<IBig>::zero().derivative(), Poly::<IBig>::zero());
+        assert!(Poly::<IBig>::zero().derivative().is_normal());
 
         // Product rule: (fg)' = f'g + fg'.
         let (f, g) = (ip(&[1, 2, 3]), ip(&[4, 5, -6]));
