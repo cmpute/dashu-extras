@@ -21,9 +21,10 @@ with its full roadmap, both 2026-09; `dashu-algebraic`'s with stage Q and `dashu
 Final + Phase-2 P8, all 2026-10; `dashu-ntheory`'s with its Final stage and
 `dashu-quadratic`'s Phase 3, both 2026-12) — the
 records live in git history. What a closed plan still left open is kept in a `TODO.md` next to
-the sources (`ntheory/TODO.md`: the unscheduled surface and algorithm candidates, and the
-boundaries that are settled rather than deferred — check it before adding to that crate). The
-workspace-wide performance backlog lives in the repo-root `PERF.md`.
+the sources (`ntheory/TODO.md`: the unscheduled surface and algorithm candidates — an item
+leaves it as it lands — and the boundaries that are settled rather than deferred — check it
+before adding to that crate). The workspace-wide performance backlog lives in the repo-root
+`PERF.md`.
 
 ## Repo layout
 - Workspace root `Cargo.toml` wires the local core-dashu checkout at `../dashu` via `[patch.crates-io]`.

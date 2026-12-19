@@ -135,7 +135,7 @@ upstream, this crate's engines move there):
 4. **Barrett/Montgomery crossover below 256 bits** — the kernels run on `MontgomeryRepr`
    at every size, untuned at the small end where `dashu-int`'s own guidance still favors
    Barrett (Montgomery pulls ahead from roughly 256 bits). Nothing depends on the choice;
-   a dispatch would want the word-native entry points of `ntheory/TODO.md` (#5 there).
+   a dispatch would want the word-native entry points of `ntheory/TODO.md` (#3 there).
 
 ## dashu-ball
 
