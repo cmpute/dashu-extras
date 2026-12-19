@@ -48,7 +48,7 @@ crate root:
   tree)` — `x` reduced against many moduli at once, the product-tree batch trial division:
   the product of the moduli formed once and `x` reduced against it once, so a huge `x` (a
   primorial) costs one large division instead of one per modulus. Against 300 curve orders
-  of 4000 bits, the primorial below 2²⁵ lands in about 1.0 s where direct `%` takes 10.8
+  of 4000 bits, the primorial below 2²⁵ lands in about 1.0 s where direct `%` takes about 11
   (11×). The pieces variant reduces each factor piece on its own — no piece meets the whole
   — and is the shape a consumer spreads across threads; the descent's own primitives
   (`remainder_levels` / `step_level` / `node_residue`) are public too, for driving the walk

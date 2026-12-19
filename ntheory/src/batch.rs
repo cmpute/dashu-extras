@@ -98,8 +98,10 @@ pub fn product(values: impl IntoIterator<Item = UBig>) -> UBig {
 /// then every node of every level reduced against its children. The moduli need not be
 /// coprime, and every result is the honest `x % leaf`.
 ///
-/// The moduli are not multiplied as a whole unless they are the tree's own construction:
-/// [`batch_remainders`] is the whole-batch entry point that builds the tree from a list.
+/// The tree is [`product_tree`]'s product by contract — every parent the product of its
+/// children. A hand-built tree that is not still walks (the descent divides by every node,
+/// carries included), but its results are not `x % leaf`. [`batch_remainders`] is the
+/// whole-batch entry point that builds the tree from a plain list of moduli.
 ///
 /// # Panics
 ///
@@ -188,6 +190,14 @@ pub fn node_residue(residue: &UBig, node: &UBig) -> UBig {
 /// (piece, chunk of parents) reductions ([`remainder_tree_pieces`] is the whole
 /// composition for the pieces of a primorial).
 ///
+/// The split must cut at **parents' boundaries**: `level` must be exactly the children of
+/// the parents `residues` names, starting at the same boundary — for a step
+/// `(residues, level)`, a valid piece is `residues[a..b]` with `level[2a..2b]` (the tail
+/// carrying a node: `level[2a..]`). A misaligned `level` slice — one starting at an odd
+/// offset, or spanning different parents than `residues` names — passes the length check
+/// (the counts still agree) and pairs every residue with the wrong children: silent wrong
+/// residues.
+///
 /// # Panics
 ///
 /// If `residues` and `level` do not agree — one residue per pair of children — or if any
@@ -256,6 +266,11 @@ pub fn step_level(residues: &[UBig], level: &[UBig]) -> Vec<UBig> {
 /// shape: [`remainder_levels`], [`step_level`] and [`node_residue`] express it, and this
 /// function is their composition.
 ///
+/// The walk holds every piece's residues of the current level — `pieces.len() × level.len()`
+/// values, widest at the leaves (`pieces.len() × leaves.len()` `UBig`s), where they multiply
+/// into the output. As everywhere in the descent, a tree is [`product_tree`]'s product by
+/// contract; a hand-built one that is not walks but means nothing.
+///
 /// # Panics
 ///
 /// If any node of the tree is zero — every piece descends through every node.
@@ -293,9 +308,15 @@ pub fn remainder_tree_pieces(pieces: &[UBig], tree: &[Vec<UBig>]) -> Vec<UBig> {
             *piece_state = step_level(piece_state, level);
         }
     }
-    // The pieces' residues multiply at the leaves, one reduction per multiplication.
-    let mut acc: Vec<UBig> = leaves.iter().map(|_| UBig::ONE).collect();
-    for piece_state in &state {
+    // The pieces' residues multiply at the leaves, one reduction per multiplication —
+    // except the first piece: its residues are already below their leaves (step_level's
+    // carry), so they seed the accumulator and skip the reduction against 1.
+    let mut state_iter = state.iter();
+    let mut acc: Vec<UBig> = match state_iter.next() {
+        Some(first) => first.clone(),
+        None => leaves.iter().map(|_| UBig::ONE).collect(), // the empty product
+    };
+    for piece_state in state_iter {
         for ((a, leaf), residue) in acc.iter_mut().zip(leaves).zip(piece_state) {
             *a = (&*a * residue) % leaf;
         }
@@ -416,8 +437,8 @@ mod tests {
     #[test]
     fn remainders_match_direct_mod() {
         let mut next = stream(0x5EED_BEEF);
-        for (modulus_words, x_words) in [(7, 1), (7, 4), (9, 8), (7, 20), (7, 60), (5, 2)] {
-            let moduli = random_moduli(&mut next, modulus_words);
+        for (modulus_count, x_words) in [(7, 1), (7, 4), (9, 8), (7, 20), (7, 60), (5, 2)] {
+            let moduli = random_moduli(&mut next, modulus_count);
             let x = if x_words == 2 {
                 UBig::from(next() % 1_000) // below the root: the carry path
             } else {

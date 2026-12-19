@@ -49,9 +49,12 @@ const SEGMENT_NUMBERS: u64 = SEGMENT_ODDS * 2;
 /// ```
 #[track_caller]
 pub fn prime_segments(limit: u64) -> impl FusedIterator<Item = Vec<u32>> + Clone {
+    // No function name in the message: the public entries (`primes_up_to`, `primorial`,
+    // `primorial_segments`) funnel through here, and their `#[track_caller]` chain points
+    // the panic at the caller's own line — the message attributes to no single entry.
     assert!(
         limit <= u32::MAX as u64,
-        "prime_segments: the limit exceeds u32::MAX, which the primes cannot represent"
+        "the limit exceeds u32::MAX, which the primes cannot represent"
     );
     Segments {
         limit,
@@ -373,7 +376,7 @@ mod tests {
 
     /// The primes cannot represent a limit above `u32::MAX`.
     #[test]
-    #[should_panic(expected = "prime_segments: the limit exceeds u32::MAX")]
+    #[should_panic(expected = "the limit exceeds u32::MAX")]
     fn panics_above_u32_max() {
         drop(primes_up_to(u32::MAX as u64 + 1));
     }
